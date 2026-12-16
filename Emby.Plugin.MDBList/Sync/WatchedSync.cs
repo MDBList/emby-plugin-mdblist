@@ -560,9 +560,10 @@ public class WatchedSync
     {
         // This pull may already have changed the item (watched, then unwatched,
         // in one batch): compare against that, not the pre-pull snapshot.
-        var (localPlayCount, localTs) = changes.Current.TryGetValue(record.ItemId, out var current)
+        var local = changes.Current.TryGetValue(record.ItemId, out var current)
             ? current
-            : (record.PlayCount, record.LastPlayedDate);
+            : new LocalWatchState(record.Played, record.PlayCount, record.LastPlayedDate);
+        var (localPlayCount, localTs) = (local.PlayCount, local.LastPlayed);
         var remoteTs = ParseTimestamp(remoteAt);
         var removed = status == "removed";
         var key = CanonicalKey(record);
@@ -586,15 +587,18 @@ public class WatchedSync
         // A save Emby refused (logged), or an item gone since the snapshot,
         // leaves both sides as they were: not recorded as synced, so nothing
         // is pushed back; a full pull retries it (an incremental one has
-        // moved past it).
+        // moved past it). So does an item whose watched state changed in Emby
+        // after the snapshot: that change is newer than anything decided
+        // here, and its own push (live, or the next sync's diff) sends it.
         if (removed)
         {
-            if (!SetWatched(user, record.ItemId, played: false, playCount: 0, lastPlayedDate: null).Saved)
+            if (SetWatched(user, record, local, played: false, playCount: 0, lastPlayedDate: null).Outcome != WriteOutcome.Saved)
             {
                 return false;
             }
 
-            changes.Current[record.ItemId] = (0, localTs);
+            // LastPlayedDate is left as it was on removal (see SetWatched)
+            changes.Current[record.ItemId] = new LocalWatchState(false, 0, localTs);
             if (key is not null)
             {
                 changes.Removed.Add(key);
@@ -615,13 +619,13 @@ public class WatchedSync
         }
         else
         {
-            var (saved, savedLastPlayed) = SetWatched(user, record.ItemId, played: true, playCount: Math.Max(localPlayCount, 1), lastPlayedDate: remoteTs ?? localTs);
-            if (!saved)
+            var (outcome, savedLastPlayed) = SetWatched(user, record, local, played: true, playCount: Math.Max(localPlayCount, 1), lastPlayedDate: remoteTs ?? localTs);
+            if (outcome != WriteOutcome.Saved)
             {
                 return false;
             }
 
-            changes.Current[record.ItemId] = (Math.Max(localPlayCount, 1), savedLastPlayed);
+            changes.Current[record.ItemId] = new LocalWatchState(true, Math.Max(localPlayCount, 1), savedLastPlayed);
             if (key is not null)
             {
                 // Built from what Emby now reports, the same way the next push
@@ -677,9 +681,31 @@ public class WatchedSync
         return !(localPlayCount > 0 && localTs.HasValue && remoteTs.HasValue && localTs > remoteTs);
     }
 
-    /// <returns>Whether it saved, and the item's LastPlayedDate as Emby stored it, read back after saving.</returns>
-    private (bool Saved, DateTimeOffset? LastPlayedDate) SetWatched(User user, Guid itemId, bool played, int playCount, DateTimeOffset? lastPlayedDate)
+    /// <summary>
+    /// Whether an item's watched state differs from what a pull decided on --
+    /// e.g. re-watched, or marked unwatched, in Emby after the snapshot. The
+    /// date is compared to the second, MDBList's precision.
+    /// </summary>
+    /// <param name="expected">The state the pull's decision was based on.</param>
+    /// <param name="current">The item's state in Emby now.</param>
+    /// <returns>True if the item changed since.</returns>
+    internal static bool HasChangedSince(LocalWatchState expected, LocalWatchState current)
     {
+        return expected.Played != current.Played
+            || expected.PlayCount != current.PlayCount
+            || expected.LastPlayed?.UtcTicks / TimeSpan.TicksPerSecond != current.LastPlayed?.UtcTicks / TimeSpan.TicksPerSecond;
+    }
+
+    /// <param name="user">The Emby user.</param>
+    /// <param name="record">The item, as the snapshot saw it.</param>
+    /// <param name="expected">The state the decision to write was based on: written only if Emby still has it.</param>
+    /// <param name="played">The played flag to write.</param>
+    /// <param name="playCount">The play count to write.</param>
+    /// <param name="lastPlayedDate">The last-played date to write, or null to leave it.</param>
+    /// <returns>What happened, and the item's LastPlayedDate as Emby stored it, read back after saving.</returns>
+    private (WriteOutcome Outcome, DateTimeOffset? LastPlayedDate) SetWatched(User user, SnapshotItem record, LocalWatchState expected, bool played, int playCount, DateTimeOffset? lastPlayedDate)
+    {
+        var itemId = record.ItemId;
         // Gone since the snapshot (deleted, or replaced by an upgrade under a
         // new id): nothing was written, so not saved -- recording its key as
         // synced would let a later push remove the watch from MDBList for a
@@ -687,14 +713,27 @@ public class WatchedSync
         var item = _libraryManager.GetItemById(itemId);
         if (item is null)
         {
-            _logger.Debug("MDBList Sync: watched pull skipped item {0} - no longer in the library", itemId);
-            return (false, lastPlayedDate);
+            _logger.Debug("MDBList Sync: watched pull skipped {0} - no longer in the library", Describe(record));
+            return (WriteOutcome.Missing, lastPlayedDate);
         }
 
         // GetUserData can hand back Emby's cached instance: what's changed on
         // it is put back if the save fails, or the cache would show it
         var userData = _userDataManager.GetUserData(user, item) ?? new UserItemData { Key = item.UserDataKey };
         var (oldPlayed, oldPlayCount, oldLastPlayed) = (userData.Played, userData.PlayCount, userData.LastPlayedDate);
+
+        // The decision was made against the snapshot (or this pull's own
+        // earlier write); a change in Emby since then is newer, so it wins
+        // over the remote one -- deciding again on the fresh state instead
+        // would let an older remote watch undo an unwatch, which carries no
+        // timestamp to win with (issue #10). Narrows the window to this read
+        // and the save below; doesn't close it.
+        if (HasChangedSince(expected, new LocalWatchState(oldPlayed, oldPlayCount, oldLastPlayed)))
+        {
+            _logger.Debug("MDBList Sync: watched pull skipped {0} - changed in Emby since the library snapshot", Describe(record));
+            return (WriteOutcome.ChangedLocally, lastPlayedDate);
+        }
+
         userData.Played = played;
         userData.PlayCount = playCount;
 
@@ -709,10 +748,10 @@ public class WatchedSync
         if (!UserDataWriter.TrySave(_userDataManager, _logger, user, item, userData))
         {
             (userData.Played, userData.PlayCount, userData.LastPlayedDate) = (oldPlayed, oldPlayCount, oldLastPlayed);
-            return (false, lastPlayedDate);
+            return (WriteOutcome.Failed, lastPlayedDate);
         }
 
-        return (true, _userDataManager.GetUserData(user, item)?.LastPlayedDate ?? userData.LastPlayedDate);
+        return (WriteOutcome.Saved, _userDataManager.GetUserData(user, item)?.LastPlayedDate ?? userData.LastPlayedDate);
     }
 
     private async Task PersistPulledStateAsync(Guid userId, PulledStateChanges changes, CancellationToken cancellationToken)
@@ -825,9 +864,35 @@ public class WatchedSync
         public HashSet<string> Removed { get; } = new(StringComparer.Ordinal);
 
         /// <summary>
-        /// Gets each item's play count and last-played date as this pull left it,
-        /// for later entries in the same batch.
+        /// Gets each item's watched state as this pull left it, for later
+        /// entries in the same batch.
         /// </summary>
-        public Dictionary<Guid, (int PlayCount, DateTimeOffset? LastPlayed)> Current { get; } = new();
+        public Dictionary<Guid, LocalWatchState> Current { get; } = new();
     }
+}
+
+/// <summary>
+/// An item's watched state in Emby, as a pull compares and writes it.
+/// </summary>
+/// <param name="Played">Whether it's marked played.</param>
+/// <param name="PlayCount">Its play count.</param>
+/// <param name="LastPlayed">Its last-played date, if any.</param>
+internal readonly record struct LocalWatchState(bool Played, int PlayCount, DateTimeOffset? LastPlayed);
+
+/// <summary>
+/// What a pull's write to an item's watched state did.
+/// </summary>
+internal enum WriteOutcome
+{
+    /// <summary>Written.</summary>
+    Saved,
+
+    /// <summary>Not written: the item is no longer in the library.</summary>
+    Missing,
+
+    /// <summary>Not written: the item changed in Emby since the decision was made.</summary>
+    ChangedLocally,
+
+    /// <summary>Not written: Emby refused the save (logged).</summary>
+    Failed,
 }
