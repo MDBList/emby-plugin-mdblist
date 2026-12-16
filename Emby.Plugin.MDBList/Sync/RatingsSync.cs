@@ -327,9 +327,9 @@ public class RatingsSync
         var alreadyMatches = localRating == rating;
         if (!alreadyMatches)
         {
-            // A save Emby refused (logged): not recorded as synced, so the
-            // nothing is pushed back; a full pull retries it (an incremental
-            // one has moved past it).
+            // A save Emby refused (logged), or an item gone since the
+            // snapshot: not recorded as synced, so nothing is pushed back; a
+            // full pull retries it (an incremental one has moved past it).
             if (!SetRating(user, match.ItemId, rating))
             {
                 return false;
@@ -375,10 +375,13 @@ public class RatingsSync
 
     private bool SetRating(User user, Guid itemId, int rating)
     {
+        // Gone since the snapshot: nothing was written, so not saved -- see
+        // WatchedSync.SetWatched (issue #10)
         var item = _libraryManager.GetItemById(itemId);
         if (item is null)
         {
-            return true;
+            _logger.Debug("MDBList Sync: ratings pull skipped item {0} - no longer in the library", itemId);
+            return false;
         }
 
         var userData = _userDataManager.GetUserData(user, item) ?? new UserItemData { Key = item.UserDataKey };
