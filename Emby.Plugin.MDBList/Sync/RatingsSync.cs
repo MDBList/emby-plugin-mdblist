@@ -154,6 +154,12 @@ public class RatingsSync
             return await PullFullAsync(userId, accessToken, user, snapshot, serverTime, cancellationToken).ConfigureAwait(false);
         }
 
+        if (await _stateStore.GetFullReconcilePendingAsync(userId, Category, cancellationToken).ConfigureAwait(false))
+        {
+            _logger.Debug("MDBList Sync: ratings pull for user {0} has ratings Emby refused to save in an earlier run - running full pull", user.Name);
+            return await PullFullAsync(userId, accessToken, user, snapshot, serverTime, cancellationToken).ConfigureAwait(false);
+        }
+
         var journal = await _apiClient.FetchJournalAsync(accessToken, since, JournalPageSize, cancellationToken).ConfigureAwait(false);
         if (journal.RequiresFullSync)
         {
@@ -235,6 +241,7 @@ public class RatingsSync
 
         await PersistPulledStateAsync(userId, changes, cancellationToken).ConfigureAwait(false);
         await _stateStore.SetSyncedAtAsync(userId, Category, serverTime ?? NowIso(), cancellationToken).ConfigureAwait(false);
+        await _stateStore.SetFullReconcilePendingAsync(userId, Category, changes.RetryInFullPull, cancellationToken).ConfigureAwait(false);
         return new PullResult { PulledApplied = applied, Mode = "full" };
     }
 
@@ -311,6 +318,13 @@ public class RatingsSync
 
         await PersistPulledStateAsync(userId, changes, cancellationToken).ConfigureAwait(false);
         await _stateStore.SetSyncedAtAsync(userId, Category, serverTime ?? NowIso(), cancellationToken).ConfigureAwait(false);
+        if (changes.RetryInFullPull)
+        {
+            // The cursor has moved past a rating Emby refused to save: a
+            // full pull on the next run applies it again
+            await _stateStore.SetFullReconcilePendingAsync(userId, Category, true, cancellationToken).ConfigureAwait(false);
+        }
+
         return new PullResult { PulledApplied = applied, Mode = "incremental" };
     }
 
@@ -328,10 +342,13 @@ public class RatingsSync
         if (!alreadyMatches)
         {
             // A save Emby refused (logged), or an item gone since the
-            // snapshot: not recorded as synced, so nothing is pushed back; a
-            // full pull retries it (an incremental one has moved past it).
-            if (!SetRating(user, match.ItemId, rating))
+            // snapshot: not recorded as synced, so nothing is pushed back. A
+            // refused save is retried by a full pull on the next run (an
+            // incremental one has moved past it); a gone item needs none.
+            var outcome = SetRating(user, match.ItemId, rating);
+            if (outcome != WriteOutcome.Saved)
             {
+                changes.RetryInFullPull |= outcome == WriteOutcome.Failed;
                 return false;
             }
 
@@ -373,7 +390,7 @@ public class RatingsSync
         changes.Removed.Clear();
     }
 
-    private bool SetRating(User user, Guid itemId, int rating)
+    private WriteOutcome SetRating(User user, Guid itemId, int rating)
     {
         // Gone since the snapshot: nothing was written, so not saved -- see
         // WatchedSync.SetWatched (issue #10)
@@ -381,7 +398,7 @@ public class RatingsSync
         if (item is null)
         {
             _logger.Debug("MDBList Sync: ratings pull skipped item {0} - no longer in the library", itemId);
-            return false;
+            return WriteOutcome.Missing;
         }
 
         var userData = _userDataManager.GetUserData(user, item) ?? new UserItemData { Key = item.UserDataKey };
@@ -395,10 +412,10 @@ public class RatingsSync
         if (!UserDataWriter.TrySave(_userDataManager, _logger, user, item, userData))
         {
             userData.Rating = oldRating;
-            return false;
+            return WriteOutcome.Failed;
         }
 
-        return true;
+        return WriteOutcome.Saved;
     }
 
     private static int ToApiRating(double? rating)
@@ -487,5 +504,11 @@ public class RatingsSync
         /// same batch.
         /// </summary>
         public Dictionary<Guid, int> Current { get; } = new();
+
+        /// <summary>
+        /// Gets or sets a value indicating whether Emby refused to save a
+        /// rating, so the next run must pull in full to apply it again.
+        /// </summary>
+        public bool RetryInFullPull { get; set; }
     }
 }
