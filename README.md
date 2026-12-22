@@ -27,6 +27,10 @@ the current progress every 15 minutes while playing.
 A movie or episode played to the end is marked watched on MDBList at the
 time playback finished, not when it started.
 
+A play counts on MDBList only when it stops at or past 80%; a pause keeps
+the position to resume from, and a play already recorded in the last 24
+hours isn't recorded again.
+
 ## Sync
 
 An item Emby can't save watched status or a rating for is skipped with an
