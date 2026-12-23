@@ -158,6 +158,84 @@ public sealed class SyncStateStore : IDisposable
     }
 
     /// <summary>
+    /// Gets the items a pull couldn't apply, for the next pull to retry alone.
+    /// </summary>
+    /// <param name="userId">The Emby user.</param>
+    /// <param name="category">The sync category.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A copy of the retry items, keyed by canonical id.</returns>
+    public async Task<Dictionary<string, RetryItem>> GetRetryItemsAsync(Guid userId, SyncCategory category, CancellationToken cancellationToken)
+    {
+        await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var file = await EnsureLoadedAsync(cancellationToken).ConfigureAwait(false);
+            return TryGetUserState(file, userId, out var userState)
+                ? new Dictionary<string, RetryItem>(GetCategoryState(userState, category).RetryItems, StringComparer.Ordinal)
+                : new Dictionary<string, RetryItem>(StringComparer.Ordinal);
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Adds items a pull couldn't apply, for the next pull to retry alone.
+    /// </summary>
+    /// <param name="userId">The Emby user.</param>
+    /// <param name="category">The sync category.</param>
+    /// <param name="items">The items, keyed by canonical id.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task representing the asynchronous operation.</returns>
+    public async Task AddRetryItemsAsync(Guid userId, SyncCategory category, IReadOnlyDictionary<string, RetryItem> items, CancellationToken cancellationToken)
+    {
+        if (items.Count == 0)
+        {
+            return;
+        }
+
+        await MutateAsync(
+            file =>
+            {
+                var state = GetCategoryState(GetOrCreateUserState(file, userId), category);
+                foreach (var (key, item) in items)
+                {
+                    state.RetryItems[key] = item;
+                }
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Removes the retry items a retry handled -- just those, so one added
+    /// meanwhile stays.
+    /// </summary>
+    /// <param name="userId">The Emby user.</param>
+    /// <param name="category">The sync category.</param>
+    /// <param name="keys">The canonical ids to remove.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task representing the asynchronous operation.</returns>
+    public async Task RemoveRetryItemsAsync(Guid userId, SyncCategory category, IReadOnlyCollection<string> keys, CancellationToken cancellationToken)
+    {
+        if (keys.Count == 0)
+        {
+            return;
+        }
+
+        await MutateAsync(
+            file =>
+            {
+                var state = GetCategoryState(GetOrCreateUserState(file, userId), category);
+                foreach (var key in keys)
+                {
+                    state.RetryItems.Remove(key);
+                }
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Gets the last-pushed identity + value for every known item in a category.
     /// </summary>
     /// <param name="userId">The Emby user.</param>
