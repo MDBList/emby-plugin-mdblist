@@ -267,6 +267,7 @@ public class LiveSyncService
                 Played = userData.Played,
                 PlayCount = userData.PlayCount,
                 LastPlayedDate = userData.LastPlayedDate,
+                PlaybackPositionTicks = userData.PlaybackPositionTicks,
                 Rating = userData.Rating,
                 DateCreated = episode.DateCreated,
             };
@@ -287,6 +288,7 @@ public class LiveSyncService
             Played = userData.Played,
             PlayCount = userData.PlayCount,
             LastPlayedDate = userData.LastPlayedDate,
+            PlaybackPositionTicks = userData.PlaybackPositionTicks,
             Rating = userData.Rating,
             DateCreated = item.DateCreated,
         };
