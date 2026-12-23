@@ -472,7 +472,7 @@ public class RatingsSync
             // snapshot: not recorded as synced, so nothing is pushed back. A
             // refused save is retried alone by the next pull (an incremental
             // one has moved past it).
-            var outcome = SetRating(user, match.ItemId, rating);
+            var outcome = SetRating(user, match, localRating, rating);
             if (outcome != WriteOutcome.Saved)
             {
                 if (outcome == WriteOutcome.Failed && key is not null)
@@ -520,8 +520,21 @@ public class RatingsSync
         changes.Removed.Clear();
     }
 
-    private WriteOutcome SetRating(User user, Guid itemId, int rating)
+    /// <summary>
+    /// Whether an item's rating in Emby differs from the one a pull decided
+    /// on -- rated in Emby after the snapshot, during the sync.
+    /// </summary>
+    /// <param name="expected">The rating the decision was based on (1-10, 0 for none).</param>
+    /// <param name="current">The item's rating in Emby now.</param>
+    /// <returns>True if it changed since.</returns>
+    internal static bool RatingChangedSince(int expected, double? current)
     {
+        return ToApiRating(current) != expected;
+    }
+
+    private WriteOutcome SetRating(User user, SnapshotItem record, int expected, int rating)
+    {
+        var itemId = record.ItemId;
         // Gone since the snapshot: nothing was written, so not saved -- see
         // WatchedSync.SetWatched (issue #10)
         var item = _libraryManager.GetItemById(itemId);
@@ -532,6 +545,15 @@ public class RatingsSync
         }
 
         var userData = _userDataManager.GetUserData(user, item) ?? new UserItemData { Key = item.UserDataKey };
+
+        // Rated in Emby after the snapshot, during this sync: newer, so it
+        // wins, and the next push sends it. Narrows the window to this read
+        // and the save below; doesn't close it.
+        if (RatingChangedSince(expected, userData.Rating))
+        {
+            _logger.Debug("MDBList Sync: ratings pull skipped {0} '{1}' - rated in Emby during this sync, sent on the next one", record.Type, record.Title);
+            return WriteOutcome.ChangedLocally;
+        }
 
         // 0 means "unrated" -- must map to null, not 0, which is itself a
         // legal (if unusual) low rating and would read back as one.
