@@ -777,14 +777,18 @@ public class WatchedSync
         var local = changes.Current.TryGetValue(record.ItemId, out var current)
             ? current
             : new LocalWatchState(record.Played, record.PlayCount, record.LastPlayedDate);
-        var (localPlayCount, localTs) = (local.PlayCount, local.LastPlayed);
+        // Watched is the played flag, not the play count: Emby counts a play
+        // when it starts, so a play stopped partway leaves a count on an
+        // item that isn't watched -- and its date mustn't outweigh a watch
+        // MDBList has from somewhere else.
+        var (localWatched, localPlayCount, localTs) = (local.Played, local.PlayCount, local.LastPlayed);
         var remoteTs = ParseTimestamp(remoteAt);
         var removed = status == "removed";
         var key = CanonicalKey(record);
 
-        if (!ShouldApplyRemoteWatched(removed, localPlayCount, localTs, remoteTs))
+        if (!ShouldApplyRemoteWatched(removed, localWatched, localTs, remoteTs))
         {
-            if (removed && localPlayCount <= 0 && key is not null)
+            if (removed && !localWatched && key is not null)
             {
                 // Already unwatched here (e.g. by an earlier, interrupted pull):
                 // still record it as synced
@@ -807,8 +811,8 @@ public class WatchedSync
         // the push sends it -- a watch or a new date (the diff compares
         // dates), or an unwatch. The one change no push carries is a remote
         // watch skipped for an item still unwatched here, whose position or
-        // date only moved: a retry decides that again, where a play count of
-        // 0 lets the remote watch apply. A retry would get the others
+        // date only moved: a retry decides that again, where an item not
+        // marked played lets the remote watch apply. A retry would get the others
         // wrong -- a remote unwatch comes back dated by the server, newer than
         // the local play, and a local unwatch carries no date to win with.
         if (removed)
@@ -832,7 +836,7 @@ public class WatchedSync
                 changes.Upserts.Remove(key);
             }
         }
-        else if (IsAlreadyWatchedAt(localPlayCount, localTs, remoteTs))
+        else if (IsAlreadyWatchedAt(localWatched, localTs, remoteTs))
         {
             // Already exactly this in Emby: skip the write, or every full
             // pull rewrites the user data of the whole watched library
@@ -846,7 +850,7 @@ public class WatchedSync
         }
         else
         {
-            var (outcome, savedLastPlayed, found) = SetWatched(user, record, local, played: true, playCount: Math.Max(localPlayCount, 1), lastPlayedDate: remoteTs ?? localTs);
+            var (outcome, savedLastPlayed, found) = SetWatched(user, record, local, played: true, playCount: Math.Max(localPlayCount, 1), lastPlayedDate: LaterOf(remoteTs, localTs));
             if (outcome != WriteOutcome.Saved)
             {
                 if (key is not null && (outcome is WriteOutcome.Failed || outcome is WriteOutcome.ChangedLocallyStillUnwatched))
@@ -875,13 +879,13 @@ public class WatchedSync
     /// with the same LastPlayedDate to the second (MDBList's precision) -- so
     /// applying it would be a no-op write.
     /// </summary>
-    /// <param name="localPlayCount">The local item's current play count.</param>
+    /// <param name="localWatched">Whether the local item is marked played.</param>
     /// <param name="localTs">The local item's <c>LastPlayedDate</c>, if any.</param>
     /// <param name="remoteTs">The remote row's timestamp, if any.</param>
     /// <returns>True if nothing would change locally.</returns>
-    internal static bool IsAlreadyWatchedAt(int localPlayCount, DateTimeOffset? localTs, DateTimeOffset? remoteTs)
+    internal static bool IsAlreadyWatchedAt(bool localWatched, DateTimeOffset? localTs, DateTimeOffset? remoteTs)
     {
-        return localPlayCount > 0
+        return localWatched
             && localTs.HasValue
             && remoteTs.HasValue
             && localTs.Value.UtcTicks / TimeSpan.TicksPerSecond == remoteTs.Value.UtcTicks / TimeSpan.TicksPerSecond;
@@ -894,15 +898,19 @@ public class WatchedSync
     /// is unit-testable without a live <c>IUserDataManager</c>.
     /// </summary>
     /// <param name="removed">Whether the remote row is a removal.</param>
-    /// <param name="localPlayCount">The local item's current play count.</param>
+    /// <param name="localWatched">
+    /// Whether the local item is marked played. Not its play count, which
+    /// Emby raises when a play starts: an item played partway isn't watched,
+    /// and the date of that play mustn't keep a remote watch from applying.
+    /// </param>
     /// <param name="localTs">The local item's <c>LastPlayedDate</c>, if any.</param>
     /// <param name="remoteTs">The remote row's effective timestamp, if any.</param>
     /// <returns>True if the remote state should be applied locally.</returns>
-    internal static bool ShouldApplyRemoteWatched(bool removed, int localPlayCount, DateTimeOffset? localTs, DateTimeOffset? remoteTs)
+    internal static bool ShouldApplyRemoteWatched(bool removed, bool localWatched, DateTimeOffset? localTs, DateTimeOffset? remoteTs)
     {
         if (removed)
         {
-            if (localPlayCount <= 0)
+            if (!localWatched)
             {
                 return false;
             }
@@ -910,7 +918,21 @@ public class WatchedSync
             return !(localTs.HasValue && remoteTs.HasValue && localTs > remoteTs);
         }
 
-        return !(localPlayCount > 0 && localTs.HasValue && remoteTs.HasValue && localTs > remoteTs);
+        return !(localWatched && localTs.HasValue && remoteTs.HasValue && localTs > remoteTs);
+    }
+
+    /// <summary>
+    /// The later of two dates, either of which may be missing: the date a
+    /// pulled watch writes. A remote watch applied over an item played
+    /// partway since keeps that newer date, so the item doesn't seem played
+    /// longer ago than it was.
+    /// </summary>
+    /// <param name="a">One date.</param>
+    /// <param name="b">The other.</param>
+    /// <returns>The later one, or whichever is given.</returns>
+    internal static DateTimeOffset? LaterOf(DateTimeOffset? a, DateTimeOffset? b)
+    {
+        return a is { } x && b is { } y ? (x >= y ? x : y) : a ?? b;
     }
 
     /// <summary>
