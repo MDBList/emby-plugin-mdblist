@@ -35,11 +35,18 @@ hours isn't recorded again.
 
 An item Emby can't save watched status or a rating for is skipped with an
 error in the log naming the item, and the rest of the sync carries on.
-The next full sync (the daily one, or "Sync now") tries it once more; if
-Emby refuses it again, it stays out of sync until it's changed again.
+The next sync tries that item once more, on its own (for watched status,
+the daily one or "Sync now"); if Emby refuses it again, it stays out of
+sync until it's changed again.
 
-A change you make in Emby while a sync is running isn't overwritten by
-what that sync pulls from MDBList: it's sent to MDBList on the next sync.
+A change you make in Emby isn't overwritten by what a sync pulls from
+MDBList before it's sent, including one made while a sync is running: it's
+sent to MDBList on the next sync.
+
+A full sync (for example after the server was off for over a month)
+unwatches in Emby only titles MDBList's watched list doesn't have. It
+leaves alone titles MDBList couldn't identify when they were sent
+(recorded from 1.1.21 on), and a second library entry of a listed title.
 
 ## Languages
 
