@@ -57,4 +57,51 @@ public sealed class SyncStateStoreTests : IDisposable
 
         Assert.Equal(["sync_state.json"], Directory.GetFiles(_directory).Select(Path.GetFileName));
     }
+
+    [Fact]
+    public async Task UnreadableFile_FailsTheChange_AndIsNotWrittenOver()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var userId = Guid.NewGuid();
+        var store = SyncStateStore.ForFile(FilePath);
+        await store.SetSyncedAtAsync(userId, SyncCategory.Watched, "2026-11-17T00:00:00Z", CancellationToken.None);
+
+        // Read as empty, the next change would be saved over what was synced
+        File.SetUnixFileMode(FilePath, UnixFileMode.None);
+        try
+        {
+            await Assert.ThrowsAnyAsync<Exception>(() => store.SetSyncedAtAsync(Guid.NewGuid(), SyncCategory.Ratings, "2026-11-18T00:00:00Z", CancellationToken.None));
+        }
+        finally
+        {
+            File.SetUnixFileMode(FilePath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
+        Assert.Equal("2026-11-17T00:00:00Z", await store.GetSyncedAtAsync(userId, SyncCategory.Watched, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task CorruptFile_IsKeptAside_AndSyncStartsOver()
+    {
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllTextAsync(FilePath, "{\"Users\": {");
+
+        var store = SyncStateStore.ForFile(FilePath);
+        Assert.Null(await store.GetSyncedAtAsync(Guid.NewGuid(), SyncCategory.Watched, CancellationToken.None));
+
+        var aside = Assert.Single(Directory.GetFiles(_directory, "sync_state.json.corrupt-*"));
+        Assert.Equal("{\"Users\": {", await File.ReadAllTextAsync(aside));
+    }
+
+    [Fact]
+    public async Task MissingFile_StartsEmpty()
+    {
+        var known = await SyncStateStore.ForFile(FilePath).GetKnownItemsAsync(Guid.NewGuid(), SyncCategory.Watched, CancellationToken.None);
+
+        Assert.Empty(known);
+    }
 }

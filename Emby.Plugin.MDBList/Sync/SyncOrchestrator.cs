@@ -418,7 +418,15 @@ public sealed class SyncOrchestrator : IDisposable
                 continue;
             }
 
-            anyRan |= await CheckActivityForUserAsync(user, config, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                anyRan |= await CheckActivityForUserAsync(user, config, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // E.g. the state file can't be read -- still check the other users
+                _logger.ErrorException("MDBList Sync: activity check failed for user {0}", ex, user.Name);
+            }
         }
 
         return anyRan;
