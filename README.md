@@ -44,6 +44,9 @@ A change you make in Emby isn't overwritten by what a sync pulls from
 MDBList before it's sent, including one made while a sync is running: it's
 sent to MDBList on the next sync.
 
+Starting a watched title again and stopping partway leaves it as MDBList
+has it: the rewatch is sent when you finish it.
+
 A full sync (for example after the server was off for over a month)
 unwatches in Emby only titles MDBList's watched list doesn't have. It
 leaves alone titles MDBList couldn't identify when they were sent
