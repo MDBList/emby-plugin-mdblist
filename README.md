@@ -35,8 +35,11 @@ hours isn't recorded again.
 
 An item Emby can't save watched status or a rating for is skipped with an
 error in the log naming the item, and the rest of the sync carries on.
-That item stays out of sync until it's changed again, or until a full
-reconciliation (e.g. after reconnecting the account).
+The next full sync (the daily one, or "Sync now") tries it once more; if
+Emby refuses it again, it stays out of sync until it's changed again.
+
+A change you make in Emby while a sync is running isn't overwritten by
+what that sync pulls from MDBList: it's sent to MDBList on the next sync.
 
 ## Languages
 
