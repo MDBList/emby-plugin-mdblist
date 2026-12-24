@@ -122,7 +122,8 @@ public class LiveSyncService
         // Taken now, not in the background task: that may wait out a sync
         // first, and this save is the moment the playback ended
         DateTimeOffset? finishedAt = pushWatched && e.SaveReason == UserDataSaveReason.PlaybackFinished ? DateTimeOffset.UtcNow : null;
-        _ = Task.Run(() => HandleAsync(e.User, e.Item, e.UserData, pushWatched, pushRating, finishedAt));
+        var userCleared = e.SaveReason is UserDataSaveReason.TogglePlayed or UserDataSaveReason.UpdateUserRating;
+        _ = Task.Run(() => HandleAsync(e.User, e.Item, e.UserData, pushWatched, pushRating, finishedAt, userCleared));
     }
 
     /// <summary>
@@ -138,7 +139,7 @@ public class LiveSyncService
         return played && positionTicks == 0;
     }
 
-    private async Task HandleAsync(User user, BaseItem item, UserItemData userData, bool pushWatched, bool pushRating, DateTimeOffset? finishedAt)
+    private async Task HandleAsync(User user, BaseItem item, UserItemData userData, bool pushWatched, bool pushRating, DateTimeOffset? finishedAt, bool userCleared = false)
     {
         var userId = user.Id;
         var handle = _orchestrator.TryLock();
@@ -191,12 +192,12 @@ public class LiveSyncService
 
             if (pushWatched)
             {
-                await _watchedSync.PushSingleAsync(userId, accessToken, record, CancellationToken.None).ConfigureAwait(false);
+                await _watchedSync.PushSingleAsync(userId, accessToken, record, userCleared, CancellationToken.None).ConfigureAwait(false);
             }
 
             if (pushRating)
             {
-                await _ratingsSync.PushSingleAsync(userId, accessToken, record, CancellationToken.None).ConfigureAwait(false);
+                await _ratingsSync.PushSingleAsync(userId, accessToken, record, userCleared, CancellationToken.None).ConfigureAwait(false);
             }
         }
         catch (MDBListApiException ex)
