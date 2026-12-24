@@ -23,35 +23,41 @@ public class DeletedItemTests
         // Movie 1 and episode 1 were deleted; movie 2 and episode 2 are there, unwatched
         var (snapshot, watched) = Library((Movie(2), false), (Episode(2), false), (Movie(3), true));
 
-        var (toRemove, gone) = SyncPayloadBuilder.SplitMissing(
-            Known(Movie(1), Movie(2), Movie(3), Episode(1), Episode(2)), watched, snapshot.Find);
+        var (toRemove, gone, rekeyed) = SyncPayloadBuilder.SplitMissing(
+            Known(Movie(1), Movie(2), Movie(3), Episode(1), Episode(2)), watched, snapshot.Find, keepDeleted: true);
 
         Assert.Equal(["episode:tmdb:1399:1:2", "movie:tmdb:2"], toRemove.Select(Key).Order());
         Assert.Equal(["episode:tmdb:1399:1:1", "movie:tmdb:1"], gone.Order());
+        Assert.Empty(rekeyed);
     }
 
-    [Fact]
-    public void StillWatchedUnderAnotherKey_IsNotRemoved()
+    // A title that gains a TMDb id changes key (Jellyfin issue #8)
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void StillCurrentUnderAnotherKey_IsNotRemoved(bool keepDeleted)
     {
         var before = new KnownSyncItem { Type = "movie", Ids = new MediaIds { Imdb = "tt1" } };
         var after = new KnownSyncItem { Type = "movie", Ids = new MediaIds { Imdb = "tt1", Tmdb = 1 } };
         var (snapshot, watched) = Library((after, true));
 
-        var (toRemove, gone) = SyncPayloadBuilder.SplitMissing(Known(before), watched, snapshot.Find);
+        var (toRemove, gone, rekeyed) = SyncPayloadBuilder.SplitMissing(Known(before), watched, snapshot.Find, keepDeleted);
 
         Assert.Empty(toRemove);
-        Assert.Equal(["movie:imdb:tt1"], gone);
+        Assert.Empty(gone);
+        Assert.Equal(["movie:imdb:tt1"], rekeyed);
     }
 
     [Fact]
     public void Collection_DeletedItemIsStillRemoved()
     {
-        var (_, collected) = Library((Movie(1), true));
+        var (snapshot, collected) = Library((Movie(1), true));
 
-        var (toRemove, gone) = SyncPayloadBuilder.SplitMissing(Known(Movie(1), Movie(2)), collected, findInLibrary: null);
+        var (toRemove, gone, rekeyed) = SyncPayloadBuilder.SplitMissing(Known(Movie(1), Movie(2)), collected, snapshot.Find, keepDeleted: false);
 
         Assert.Equal("movie:tmdb:2", Key(Assert.Single(toRemove)));
         Assert.Empty(gone);
+        Assert.Empty(rekeyed);
     }
 
     private static KnownSyncItem Movie(int tmdb) => new() { Type = "movie", Ids = new MediaIds { Tmdb = tmdb } };
