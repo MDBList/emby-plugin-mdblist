@@ -8,6 +8,7 @@ using Emby.Plugin.MDBList.Api;
 using Emby.Plugin.MDBList.Api.Models;
 using Emby.Plugin.MDBList.Configuration;
 using Emby.Plugin.MDBList.Library;
+using MdbListSync;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Logging;
@@ -31,7 +32,6 @@ public sealed class SyncOrchestrator : IDisposable
 
     private static readonly string[] WatchedActivityKeys = ["watched_at", "season_watched_at", "episode_watched_at"];
     private static readonly string[] RatingActivityKeys = ["rated_at"];
-    private static readonly SyncCategory[] AllCategories = [SyncCategory.Watched, SyncCategory.Ratings, SyncCategory.Collection];
 
     // How long the scheduled full sync waits for another run to finish.
     private static readonly TimeSpan ScheduledRunLockWait = TimeSpan.FromMinutes(30);
@@ -51,8 +51,7 @@ public sealed class SyncOrchestrator : IDisposable
     private readonly OAuthService _oauthService;
     private readonly MDBListApiClient _apiClient;
     private readonly SyncStateStore _stateStore;
-    private readonly WatchedSync _watchedSync;
-    private readonly RatingsSync _ratingsSync;
+    private readonly TwoWaySync _twoWaySync;
     private readonly CollectionSync _collectionSync;
     private readonly ILogger _logger;
 
@@ -66,8 +65,7 @@ public sealed class SyncOrchestrator : IDisposable
     /// <param name="oauthService">Instance of the <see cref="OAuthService"/>.</param>
     /// <param name="apiClient">Instance of the <see cref="MDBListApiClient"/>.</param>
     /// <param name="stateStore">Instance of the <see cref="SyncStateStore"/>.</param>
-    /// <param name="watchedSync">Instance of the <see cref="WatchedSync"/>.</param>
-    /// <param name="ratingsSync">Instance of the <see cref="RatingsSync"/>.</param>
+    /// <param name="twoWaySync">Instance of the <see cref="TwoWaySync"/>.</param>
     /// <param name="collectionSync">Instance of the <see cref="CollectionSync"/>.</param>
     /// <param name="logManager">Instance of the <see cref="ILogManager"/> interface.</param>
     public SyncOrchestrator(
@@ -78,8 +76,7 @@ public sealed class SyncOrchestrator : IDisposable
         OAuthService oauthService,
         MDBListApiClient apiClient,
         SyncStateStore stateStore,
-        WatchedSync watchedSync,
-        RatingsSync ratingsSync,
+        TwoWaySync twoWaySync,
         CollectionSync collectionSync,
         ILogManager logManager)
     {
@@ -90,8 +87,7 @@ public sealed class SyncOrchestrator : IDisposable
         _oauthService = oauthService;
         _apiClient = apiClient;
         _stateStore = stateStore;
-        _watchedSync = watchedSync;
-        _ratingsSync = ratingsSync;
+        _twoWaySync = twoWaySync;
         _collectionSync = collectionSync;
         _logger = logManager.GetLogger("MDBList.Sync");
     }
@@ -220,8 +216,12 @@ public sealed class SyncOrchestrator : IDisposable
             return SyncRunOutcome.Skipped;
         }
 
+        await _stateStore.ResetIfOtherLinkAsync(user.Id, config.LinkId, cancellationToken).ConfigureAwait(false);
         try
         {
+            // Before the library is read: a change made since is later than this
+            var activities = await _apiClient.FetchLastActivitiesAsync(accessToken, cancellationToken).ConfigureAwait(false);
+
             // Snapshot build and server_time fetch live inside this try: a
             // failed query must abort the whole run rather than let
             // diff-based reconciliation treat an incomplete snapshot as "the
@@ -232,20 +232,12 @@ public sealed class SyncOrchestrator : IDisposable
                 _logger.Warn("MDBList Sync: implausible multi-episode range on {0}, syncing it as a single episode -- check the file name", range);
             }
 
-            // Companion guard to the removal circuit-breaker in
-            // SyncPayloadBuilder: a successful-but-empty library query isn't
-            // an MDBListApiException, so it isn't caught by the catch below
-            // -- but a totally empty library next to remembered known-items
-            // is never a real user action. Treat it the same as a fetch
-            // failure: abort the whole run rather than let any category
-            // (including pull(), which the circuit-breaker doesn't cover)
-            // read it as authoritative.
-            var hasLocalMedia = snapshot.Movies.Count > 0 || snapshot.Episodes.Count > 0;
-            if (!hasLocalMedia && await AnyCategoryHasKnownItemsAsync(user.Id, cancellationToken).ConfigureAwait(false))
+            // A successful-but-empty library query isn't an error, but an
+            // empty library is hardly a real one -- it may still be loading,
+            // or be on a drive that isn't there -- and has nothing to sync.
+            if (snapshot.Movies.Count == 0 && snapshot.Episodes.Count == 0)
             {
-                _logger.Error(
-                    "MDBList Sync: run aborted - library snapshot is empty but remote state is not; "
-                        + "treating as an unreliable read rather than a real removal");
+                _logger.Warn("MDBList Sync: run skipped - the library looks empty");
                 await _stateStore.SetLastRunAsync(user.Id, new RunSummary { SkippedEmptyLibrary = true }, cancellationToken).ConfigureAwait(false);
                 return SyncRunOutcome.Skipped;
             }
@@ -261,61 +253,13 @@ public sealed class SyncOrchestrator : IDisposable
                 _logger.Info("MDBList Sync: library scan in progress -- this run will not push removals");
             }
 
-            var activities = await _apiClient.FetchLastActivitiesAsync(accessToken, cancellationToken).ConfigureAwait(false);
-
-            var watchedSummary = new CategoryRunSummary { Skipped = true };
-            if (config.WatchedEnabled)
-            {
-                PushResult watchedPush;
-                PullResult watchedPull;
-                var watchedCursor = await _stateStore.GetSyncedAtAsync(user.Id, SyncCategory.Watched, cancellationToken).ConfigureAwait(false);
-                if (string.IsNullOrEmpty(watchedCursor))
-                {
-                    // First sync: pull first so the push only sends what MDBList
-                    // doesn't already have -- see WatchedSync.SeedPullAsync. Keyed
-                    // on the cursor alone, not known items: a live push before
-                    // the first sync already adds a known item, and skipping the
-                    // seed then would push the whole local history. The seed
-                    // pull sets the cursor, so it only runs once. The push diffs
-                    // LastPlayedDate too, so it needs the snapshot re-read after
-                    // the pull wrote to user data.
-                    watchedPull = await _watchedSync.SeedPullAsync(user.Id, accessToken, user, snapshot, activities.ServerTime, cancellationToken).ConfigureAwait(false);
-                    snapshot = LibrarySnapshot.Build(_libraryManager, _userDataManager, user);
-                    watchedPush = await _watchedSync.PushAsync(user.Id, accessToken, snapshot, effectiveAllowRemovals, cancellationToken).ConfigureAwait(false);
-                }
-                else
-                {
-                    watchedPush = await _watchedSync.PushAsync(user.Id, accessToken, snapshot, effectiveAllowRemovals, cancellationToken).ConfigureAwait(false);
-                    watchedPull = await _watchedSync.PullAsync(user.Id, accessToken, user, snapshot, activities.ServerTime, effectiveAllowRemovals, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-
-                watchedSummary = new CategoryRunSummary
-                {
-                    PushedAdd = watchedPush.PushedAdd,
-                    PushedRemove = watchedPush.PushedRemove,
-                    PushSkippedRemove = watchedPush.SkippedRemove,
-                    PulledApplied = watchedPull.PulledApplied,
-                    PullSkippedRemove = watchedPull.SkippedRemove,
-                    Mode = watchedPull.Mode,
-                };
-            }
-
-            var ratingsSummary = new CategoryRunSummary { Skipped = true };
-            if (config.RatingsEnabled)
-            {
-                var ratingsPush = await _ratingsSync.PushAsync(user.Id, accessToken, snapshot, effectiveAllowRemovals, cancellationToken).ConfigureAwait(false);
-                var ratingsPull = await _ratingsSync.PullAsync(user.Id, accessToken, user, snapshot, activities.ServerTime, cancellationToken)
-                    .ConfigureAwait(false);
-                ratingsSummary = new CategoryRunSummary
-                {
-                    PushedAdd = ratingsPush.PushedAdd,
-                    PushedRemove = ratingsPush.PushedRemove,
-                    PushSkippedRemove = ratingsPush.SkippedRemove,
-                    PulledApplied = ratingsPull.PulledApplied,
-                    Mode = ratingsPull.Mode,
-                };
-            }
+            var reads = _twoWaySync.CreateReads(accessToken);
+            var watchedSummary = config.WatchedEnabled
+                ? await SyncAsync(SyncKind.Watched, user, accessToken, snapshot, activities, reads, cancellationToken).ConfigureAwait(false)
+                : new CategoryRunSummary { Skipped = true };
+            var ratingsSummary = config.RatingsEnabled
+                ? await SyncAsync(SyncKind.Ratings, user, accessToken, snapshot, activities, reads, cancellationToken).ConfigureAwait(false)
+                : new CategoryRunSummary { Skipped = true };
 
             var collectionSummary = new CategoryRunSummary { Skipped = true };
             if (config.CollectionEnabled)
@@ -326,6 +270,7 @@ public sealed class SyncOrchestrator : IDisposable
                     PushedAdd = collectionPush.PushedAdd,
                     PushedRemove = collectionPush.PushedRemove,
                     PushSkippedRemove = collectionPush.SkippedRemove,
+                    Rejected = collectionPush.SkippedAdd,
                 };
             }
 
@@ -349,21 +294,21 @@ public sealed class SyncOrchestrator : IDisposable
     }
 
     /// <summary>
-    /// True if any of the three sync categories carries a known-items
-    /// baseline for this user -- used by the empty-snapshot abort guard.
+    /// Syncs watched state or ratings both ways, and sums it up.
     /// </summary>
-    private async Task<bool> AnyCategoryHasKnownItemsAsync(Guid userId, CancellationToken cancellationToken)
+    private async Task<CategoryRunSummary> SyncAsync(
+        SyncKind kind, User user, string accessToken, LibrarySnapshot snapshot, LastActivities activities, SyncReads reads, CancellationToken cancellationToken)
     {
-        foreach (var category in AllCategories)
+        var counts = await _twoWaySync.SyncAsync(kind, user, accessToken, snapshot, activities.ServerTime!, reads, cancellationToken).ConfigureAwait(false)
+            ?? new SyncCounts(0, 0, 0, false);
+        return new CategoryRunSummary
         {
-            var known = await _stateStore.GetKnownItemsAsync(userId, category, cancellationToken).ConfigureAwait(false);
-            if (known.Count > 0)
-            {
-                return true;
-            }
-        }
-
-        return false;
+            PushedAdd = counts.PushedAdd,
+            Rejected = counts.Rejected,
+            PushedRemove = counts.PushedRemove,
+            PulledApplied = counts.Applied,
+            Mode = counts.Mode,
+        };
     }
 
     /// <summary>
@@ -440,6 +385,7 @@ public sealed class SyncOrchestrator : IDisposable
             return false;
         }
 
+        await _stateStore.ResetIfOtherLinkAsync(user.Id, config.LinkId, cancellationToken).ConfigureAwait(false);
         LastActivities activities;
         try
         {
@@ -459,8 +405,11 @@ public sealed class SyncOrchestrator : IDisposable
         // clear per-item state and separately bump journal_at. Without
         // checking it too, an unwatch/unrate never trips this gate.
         var journalAdvanced = AnyBucketAdvanced(seen, current, "journal_at");
-        var watchedChanged = config.WatchedEnabled && (journalAdvanced || AnyBucketAdvanced(seen, current, WatchedActivityKeys));
-        var ratingsChanged = config.RatingsEnabled && (journalAdvanced || AnyBucketAdvanced(seen, current, RatingActivityKeys));
+        // A change that couldn't be sent when it was made is also sent now.
+        var watchedChanged = config.WatchedEnabled && (journalAdvanced || AnyBucketAdvanced(seen, current, WatchedActivityKeys)
+            || await _twoWaySync.HasQueuedAsync(SyncKind.Watched, user.Id, cancellationToken).ConfigureAwait(false));
+        var ratingsChanged = config.RatingsEnabled && (journalAdvanced || AnyBucketAdvanced(seen, current, RatingActivityKeys)
+            || await _twoWaySync.HasQueuedAsync(SyncKind.Ratings, user.Id, cancellationToken).ConfigureAwait(false));
 
         if (!watchedChanged && !ratingsChanged)
         {
@@ -474,36 +423,25 @@ public sealed class SyncOrchestrator : IDisposable
         }
 
         var snapshot = LibrarySnapshot.Build(_libraryManager, _userDataManager, user);
+        if (snapshot.Movies.Count == 0 && snapshot.Episodes.Count == 0)
+        {
+            // The library may still be loading: the next check looks again
+            return false;
+        }
+
+        var reads = _twoWaySync.CreateReads(accessToken);
         var summary = new RunSummary { IsActivityCheck = true };
 
         try
         {
             if (watchedChanged)
             {
-                // trusted: false -- this is the frequent activity poll, not
-                // the deliberate reconciliation backstop -- per
-                // removal_safety_pattern.md's Trusted Runs section it must
-                // never remove, only apply adds/updates.
-                var watchedPull = await _watchedSync.PullAsync(user.Id, accessToken, user, snapshot, activities.ServerTime, trusted: false, cancellationToken)
-                    .ConfigureAwait(false);
-                summary.Watched = new CategoryRunSummary
-                {
-                    PulledApplied = watchedPull.PulledApplied,
-                    PullSkippedRemove = watchedPull.SkippedRemove,
-                    Mode = watchedPull.Mode,
-                };
+                summary.Watched = await SyncAsync(SyncKind.Watched, user, accessToken, snapshot, activities, reads, cancellationToken).ConfigureAwait(false);
             }
 
             if (ratingsChanged)
             {
-                var ratingsPull = await _ratingsSync.PullAsync(user.Id, accessToken, user, snapshot, activities.ServerTime, cancellationToken)
-                    .ConfigureAwait(false);
-                summary.Ratings = new CategoryRunSummary
-                {
-                    PulledApplied = ratingsPull.PulledApplied,
-                    PullSkippedRemove = ratingsPull.SkippedRemove,
-                    Mode = ratingsPull.Mode,
-                };
+                summary.Ratings = await SyncAsync(SyncKind.Ratings, user, accessToken, snapshot, activities, reads, cancellationToken).ConfigureAwait(false);
             }
         }
         catch (MDBListApiException ex)

@@ -131,8 +131,6 @@ public class Resources
 
     public static string Summary_PushSkipped => Get(nameof(Summary_PushSkipped));
 
-    public static string Summary_PullSkipped => Get(nameof(Summary_PullSkipped));
-
     public static string Summary_WatchedSkipped => Get(nameof(Summary_WatchedSkipped));
 
     public static string Summary_RatingsSkipped => Get(nameof(Summary_RatingsSkipped));
@@ -146,10 +144,6 @@ public class Resources
     public static string Summary_Mode_Full => Get(nameof(Summary_Mode_Full));
 
     public static string Summary_Mode_Incremental => Get(nameof(Summary_Mode_Incremental));
-
-    public static string Summary_PullOnly_Watched => Get(nameof(Summary_PullOnly_Watched));
-
-    public static string Summary_PullOnly_Ratings => Get(nameof(Summary_PullOnly_Ratings));
 
     public static string Summary_ActivityPrefix => Get(nameof(Summary_ActivityPrefix));
 

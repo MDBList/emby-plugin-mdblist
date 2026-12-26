@@ -22,7 +22,7 @@ namespace Emby.Plugin.MDBList.Events;
 /// player_monitor.py). One-way and independent of watched-status sync: the
 /// server uses this feed for its own watched-marking (at >=80% progress)
 /// and "continue watching" position, so this never writes back to Emby and
-/// needs none of WatchedSync's echo-loop guards.
+/// needs none of LiveSyncService's echo-loop guards.
 ///
 /// <see cref="ISessionManager.PlaybackStart"/>/<c>PlaybackProgress</c>/
 /// <c>PlaybackStopped</c> and their event arg shapes (<c>Item</c>,
@@ -366,7 +366,9 @@ public sealed class PlaybackScrobbleService
 
         if (item is Movie)
         {
+            // Unlike the sync, MDBList's scrobbling doesn't know movies by TVDB id
             var ids = MediaIdMapper.MapMovieIds(item.ProviderIds);
+            ids.Tvdb = null;
             if (ids.IsEmpty)
             {
                 return null;

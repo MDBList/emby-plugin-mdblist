@@ -15,7 +15,7 @@ namespace Emby.Plugin.MDBList.Tests;
 
 /// <summary>
 /// Over a real sync_state.json shaped like the one GitHub issue #8's cancelled
-/// run left behind: the real watched history plus a long run of phantom
+/// run left behind: the real history plus a long run of phantom
 /// episodes from a misparsed "S01E06-E4079526" file.
 /// </summary>
 public sealed class PhantomStateCleanupTests : IDisposable
@@ -49,11 +49,11 @@ public sealed class PhantomStateCleanupTests : IDisposable
     public async Task BrokenState_WithoutCleanup_TripsTheRemovalCircuitBreaker()
     {
         var store = await SeedBrokenStateAsync();
-        var known = await store.GetKnownItemsAsync(_userId, SyncCategory.Watched, CancellationToken.None);
-        var current = CurrentWatched();
+        var known = await store.GetKnownItemsAsync(_userId, SyncCategory.Collection, CancellationToken.None);
+        var current = CurrentItems();
 
         var toRemove = known.Keys.Count(key => !current.ContainsKey(key));
-        var threshold = Math.Max(SyncPayloadBuilder.RemovalMinBatch, (int)(known.Count * SyncPayloadBuilder.RemovalMaxFraction));
+        var threshold = MdbListSync.TitleRules.RemovalLimit(known.Count);
         _output.WriteLine($"without cleanup: known={known.Count}, toRemove={toRemove}, threshold={threshold}");
 
         // Same comparison DiffAndReconcileAsync makes: the removal is refused,
@@ -67,13 +67,13 @@ public sealed class PhantomStateCleanupTests : IDisposable
         var store = await SeedBrokenStateAsync();
         var sizeBefore = new FileInfo(FilePath).Length;
         var snapshot = Snapshot();
-        var current = CurrentWatched();
+        var current = CurrentItems();
 
-        var known = await store.GetKnownItemsAsync(_userId, SyncCategory.Watched, CancellationToken.None);
-        var dropped = await SyncPayloadBuilder.PrunePhantomsAsync(store, _userId, SyncCategory.Watched, known, current, IsPhantom(snapshot), CancellationToken.None);
+        var known = await store.GetKnownItemsAsync(_userId, SyncCategory.Collection, CancellationToken.None);
+        var dropped = await SyncPayloadBuilder.PrunePhantomsAsync(store, _userId, SyncCategory.Collection, known, current, IsPhantom(snapshot), CancellationToken.None);
 
         // Re-read from disk with a fresh store, as the next run would.
-        var reloaded = await SyncStateStore.ForFile(FilePath).GetKnownItemsAsync(_userId, SyncCategory.Watched, CancellationToken.None);
+        var reloaded = await SyncStateStore.ForFile(FilePath).GetKnownItemsAsync(_userId, SyncCategory.Collection, CancellationToken.None);
         var sizeAfter = new FileInfo(FilePath).Length;
         _output.WriteLine($"with cleanup: dropped={dropped}, file {sizeBefore:N0} -> {sizeAfter:N0} bytes, known left={reloaded.Count}");
         _output.WriteLine(PrettyEntry(FilePath));
@@ -86,17 +86,17 @@ public sealed class PhantomStateCleanupTests : IDisposable
         Assert.Equal(RealEpisodes + LibrarySnapshot.MaxEpisodeRangeSpan + 10 + 3, reloaded.Count);
         Assert.All(Enumerable.Range(1, RealEpisodes), n => Assert.Contains($"episode:tmdb:95479:1:{n}", reloaded.Keys));
         Assert.Contains("episode:tmdb:1399:1:10", reloaded.Keys);
-        Assert.Equal("2023-02-09T03:57:08", reloaded["movie:tmdb:603"].WatchedAt);
+        Assert.Equal("2023-02-09T03:57:08", reloaded["movie:tmdb:603"].CollectedAt);
         Assert.DoesNotContain("episode:tmdb:95479:1:4000", reloaded.Keys);
         Assert.True(sizeAfter < sizeBefore / 100);
 
         // After cleanup, what's left to remove is small enough to pass the breaker.
         var toRemove = reloaded.Keys.Count(key => !current.ContainsKey(key));
-        var threshold = Math.Max(SyncPayloadBuilder.RemovalMinBatch, (int)(reloaded.Count * SyncPayloadBuilder.RemovalMaxFraction));
+        var threshold = MdbListSync.TitleRules.RemovalLimit(reloaded.Count);
         Assert.True(toRemove <= threshold, $"toRemove={toRemove}, threshold={threshold}");
 
         // A second run finds nothing more to drop.
-        Assert.Equal(0, await SyncPayloadBuilder.PrunePhantomsAsync(store, _userId, SyncCategory.Watched, reloaded, current, IsPhantom(snapshot), CancellationToken.None));
+        Assert.Equal(0, await SyncPayloadBuilder.PrunePhantomsAsync(store, _userId, SyncCategory.Collection, reloaded, current, IsPhantom(snapshot), CancellationToken.None));
     }
 
     private static Func<KnownSyncItem, bool> IsPhantom(LibrarySnapshot snapshot)
@@ -104,7 +104,7 @@ public sealed class PhantomStateCleanupTests : IDisposable
         return item => item.Type == "episode" && snapshot.IsImplausibleEpisode(item.Ids, item.Season, item.Episode);
     }
 
-    // The state an older version leaves: real watched items, then the
+    // The state an older version leaves: real items, then the
     // phantom S01E25..E50000 run under the same show.
     private async Task<SyncStateStore> SeedBrokenStateAsync()
     {
@@ -115,12 +115,12 @@ public sealed class PhantomStateCleanupTests : IDisposable
             items[$"episode:tmdb:95479:1:{n}"] = Episode(Show, 1, n);
         }
 
-        foreach (var (key, item) in CurrentWatched())
+        foreach (var (key, item) in CurrentItems())
         {
             items[key] = item;
         }
 
-        await store.MergeKnownItemsAsync(_userId, SyncCategory.Watched, items, [], CancellationToken.None);
+        await store.MergeKnownItemsAsync(_userId, SyncCategory.Collection, items, [], CancellationToken.None);
         return store;
     }
 
@@ -140,8 +140,8 @@ public sealed class PhantomStateCleanupTests : IDisposable
         return snapshot;
     }
 
-    // What the fixed snapshot reports as watched now.
-    private static Dictionary<string, KnownSyncItem> CurrentWatched()
+    // What the fixed snapshot reports now.
+    private static Dictionary<string, KnownSyncItem> CurrentItems()
     {
         var current = new Dictionary<string, KnownSyncItem>(StringComparer.Ordinal);
         for (var n = 1; n <= RealEpisodes; n++)
@@ -156,7 +156,7 @@ public sealed class PhantomStateCleanupTests : IDisposable
 
         foreach (var tmdb in new[] { 603, 604, 605 })
         {
-            current[$"movie:tmdb:{tmdb}"] = new KnownSyncItem { Type = "movie", Ids = new MediaIds { Tmdb = tmdb }, WatchedAt = "2023-02-09T03:57:08" };
+            current[$"movie:tmdb:{tmdb}"] = new KnownSyncItem { Type = "movie", Ids = new MediaIds { Tmdb = tmdb }, CollectedAt = "2023-02-09T03:57:08" };
         }
 
         return current;

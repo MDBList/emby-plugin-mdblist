@@ -10,8 +10,7 @@ public class RunSummary
 {
     /// <summary>
     /// Gets or sets a value indicating whether the run was the cheap
-    /// activity-triggered pull (pull-only) rather than a full push-and-pull
-    /// reconciliation.
+    /// activity-triggered sync, of only what changed, rather than a full run.
     /// </summary>
     public bool IsActivityCheck { get; set; }
 
@@ -47,9 +46,9 @@ public class RunSummary
 }
 
 /// <summary>
-/// One category's contribution to a <see cref="RunSummary"/>. Push fields are
-/// null for a pull-only activity check; pull fields are null for the collection
-/// category (which only ever pushes) and for a skipped category.
+/// One category's contribution to a <see cref="RunSummary"/>. Pull fields
+/// are null for the collection category, which only ever pushes, and all are
+/// for a skipped category.
 /// </summary>
 public class CategoryRunSummary
 {
@@ -72,22 +71,18 @@ public class CategoryRunSummary
     public int? PushedRemove { get; set; }
 
     /// <summary>
-    /// Gets or sets how many pushed removals were held back, or null if no push
-    /// phase ran.
+    /// Gets or sets how many removals from the collection were held back, or
+    /// null for the other categories.
     /// </summary>
     public int? PushSkippedRemove { get; set; }
+
+    public int Rejected { get; set; }
 
     /// <summary>
     /// Gets or sets how many items were actually changed locally by the pull,
     /// or null if no pull phase ran.
     /// </summary>
     public int? PulledApplied { get; set; }
-
-    /// <summary>
-    /// Gets or sets how many local removals the pull held back, or null if no
-    /// pull phase ran.
-    /// </summary>
-    public int? PullSkippedRemove { get; set; }
 
     /// <summary>
     /// Gets or sets the raw pull mode ("full"/"incremental"), localized only at

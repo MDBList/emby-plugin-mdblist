@@ -1,9 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <!-- net9.0, not net8.0 like the main plugin project: this test project
-         has zero Emby SDK dependency (pure logic only), so there's no
-         reason to require a second installed runtime just for this. -->
+    <!-- net9.0, not net8.0 like the main plugin project: there's no reason
+         to require a second installed runtime just for this. -->
     <TargetFramework>net9.0</TargetFramework>
     <RootNamespace>Emby.Plugin.MDBList.Tests</RootNamespace>
     <Nullable>enable</Nullable>
@@ -22,6 +21,15 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Emby.Plugin.MDBList\Emby.Plugin.MDBList.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The server's assemblies, which the plugin itself doesn't ship -->
+    <Reference Include="../dev/system/MediaBrowser.Common.dll;../dev/system/MediaBrowser.Controller.dll;../dev/system/MediaBrowser.Model.dll" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="sync_scenarios.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

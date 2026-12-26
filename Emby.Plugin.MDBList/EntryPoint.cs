@@ -14,7 +14,7 @@ namespace Emby.Plugin.MDBList;
 /// IPluginServiceRegistrator equivalent -- confirmed live (Phase 0) that
 /// Emby's own container resolves plain, unregistered concrete classes via
 /// their greediest public constructor anyway, so the whole sync engine
-/// (SyncOrchestrator, WatchedSync, ...) is constructor-injected here
+/// (SyncOrchestrator, TwoWaySync, ...) is constructor-injected here
 /// exactly the way it is in the Jellyfin plugin, with no manual composition
 /// root needed.
 /// </summary>

@@ -145,19 +145,16 @@
     <value>Checks MDBList for new activity and pulls watched-status/ratings changes if anything changed.</value>
   </data>
   <data name="Summary_Watched" xml:space="preserve">
-    <value>watched push +{0}/-{1}{2} pull {3}{4} ({5})</value>
+    <value>watched push +{0}/-{1} pull {2} ({3})</value>
   </data>
   <data name="Summary_Ratings" xml:space="preserve">
-    <value>ratings push +{0}/-{1}{2} pull {3} ({4})</value>
+    <value>ratings push +{0}/-{1} pull {2} ({3})</value>
   </data>
   <data name="Summary_Collection" xml:space="preserve">
     <value>collection push +{0}/-{1}{2}</value>
   </data>
   <data name="Summary_PushSkipped" xml:space="preserve">
     <value> ({0} skipped)</value>
-  </data>
-  <data name="Summary_PullSkipped" xml:space="preserve">
-    <value> ({0} unwatch skipped)</value>
   </data>
   <data name="Summary_WatchedSkipped" xml:space="preserve">
     <value>watched skipped</value>
@@ -179,12 +176,6 @@
   </data>
   <data name="Summary_Mode_Incremental" xml:space="preserve">
     <value>incremental</value>
-  </data>
-  <data name="Summary_PullOnly_Watched" xml:space="preserve">
-    <value>watched pull {0}{1} ({2})</value>
-  </data>
-  <data name="Summary_PullOnly_Ratings" xml:space="preserve">
-    <value>ratings pull {0} ({1})</value>
   </data>
   <data name="Summary_ActivityPrefix" xml:space="preserve">
     <value>activity check: {0}</value>

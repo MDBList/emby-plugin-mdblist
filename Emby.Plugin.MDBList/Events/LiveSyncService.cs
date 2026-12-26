@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -7,6 +6,7 @@ using System.Threading.Tasks;
 using Emby.Plugin.MDBList.Api;
 using Emby.Plugin.MDBList.Library;
 using Emby.Plugin.MDBList.Sync;
+using MdbListSync;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
@@ -17,44 +17,23 @@ using MediaBrowser.Model.Logging;
 namespace Emby.Plugin.MDBList.Events;
 
 /// <summary>
-/// Live single-item push triggered by a user-data-saved notification --
-/// port of jellyfin-plugin-mdblist's LiveSyncService.cs (itself
-/// live_sync.py's handle_library_update).
+/// Sends what a user marks, unmarks, watches or rates in Emby right away.
+/// It's queued first: should sending fail, the next sync does it.
 ///
-/// Emby's <c>UserDataSaveEventArgs</c> exposes the full <c>User</c> object
-/// directly (confirmed by reflection), not just a user id like Jellyfin's
-/// version -- simpler here, no extra lookup needed. Emby's
-/// <c>UserDataSaveReason</c> enum also has no <c>UpdateUserData</c> member
-/// (confirmed by reflection) -- Jellyfin uses that to distinguish a
-/// genuine numeric rating (e.g. from Infuse) from the stock web UI's
-/// thumbs button (always <c>UpdateUserRating</c>). Without that second
-/// reason to fall back on, <c>UpdateUserRating</c> is the only rating
-/// trigger available here, so the "ignore thumbs ratings" toggle
-/// necessarily suppresses every rating save on this platform, not just the
-/// thumbs-originated ones -- a real, documented behavior difference from
-/// the Jellyfin sibling, not an oversight.
+/// Unlike Jellyfin, Emby saves every rating with the reason
+/// <c>UpdateUserRating</c>, its thumbs button's and other apps' alike: they
+/// are told apart by the rating only.
 /// </summary>
 public class LiveSyncService
 {
-    private static readonly HashSet<UserDataSaveReason> WatchedTriggerReasons =
-    [
-        UserDataSaveReason.TogglePlayed,
-        UserDataSaveReason.PlaybackFinished,
-    ];
-
-    private static readonly HashSet<UserDataSaveReason> RatingTriggerReasons =
-    [
-        UserDataSaveReason.UpdateUserRating,
-    ];
-
     // Longer than any sync should take -- a push still waiting after this is
     // left to the next full run
     private static readonly TimeSpan LockWaitTimeout = TimeSpan.FromMinutes(30);
 
     private readonly IUserDataManager _userDataManager;
     private readonly OAuthService _oauthService;
-    private readonly WatchedSync _watchedSync;
-    private readonly RatingsSync _ratingsSync;
+    private readonly LiveQueue _edits = new();
+    private readonly TwoWaySync _twoWaySync;
     private readonly SyncOrchestrator _orchestrator;
     private readonly ILogger _logger;
 
@@ -63,16 +42,14 @@ public class LiveSyncService
     /// </summary>
     /// <param name="userDataManager">Instance of the <see cref="IUserDataManager"/> interface.</param>
     /// <param name="oauthService">Instance of the <see cref="OAuthService"/>.</param>
-    /// <param name="watchedSync">Instance of the <see cref="WatchedSync"/>.</param>
-    /// <param name="ratingsSync">Instance of the <see cref="RatingsSync"/>.</param>
+    /// <param name="twoWaySync">Instance of the <see cref="TwoWaySync"/>.</param>
     /// <param name="orchestrator">Instance of the <see cref="SyncOrchestrator"/>.</param>
     /// <param name="logManager">Instance of the <see cref="ILogManager"/> interface.</param>
-    public LiveSyncService(IUserDataManager userDataManager, OAuthService oauthService, WatchedSync watchedSync, RatingsSync ratingsSync, SyncOrchestrator orchestrator, ILogManager logManager)
+    public LiveSyncService(IUserDataManager userDataManager, OAuthService oauthService, TwoWaySync twoWaySync, SyncOrchestrator orchestrator, ILogManager logManager)
     {
         _userDataManager = userDataManager;
         _oauthService = oauthService;
-        _watchedSync = watchedSync;
-        _ratingsSync = ratingsSync;
+        _twoWaySync = twoWaySync;
         _orchestrator = orchestrator;
         _logger = logManager.GetLogger("MDBList.LiveSync");
     }
@@ -88,10 +65,7 @@ public class LiveSyncService
     {
         if (e.SaveReason == UserDataSaveReason.Import)
         {
-            // Our own pull-applied write -- ignoring it here is one of
-            // three independent echo-loop guards (the others: writing
-            // pulled state with reason Import in the first place, and
-            // holding the orchestrator lock for the whole live push).
+            // Our own write of a change on MDBList
             return;
         }
 
@@ -106,24 +80,35 @@ public class LiveSyncService
             return;
         }
 
-        var pushWatched = linkedUserConfig.WatchedEnabled && WatchedTriggerReasons.Contains(e.SaveReason);
-        var pushRating = linkedUserConfig.RatingsEnabled && RatingTriggerReasons.Contains(e.SaveReason);
-
-        if (pushRating && e.SaveReason == UserDataSaveReason.UpdateUserRating && linkedUserConfig.IgnoreThumbRatings)
+        // Taken now, not in the background task, which may run later
+        var savedAt = DateTimeOffset.UtcNow;
+        if (linkedUserConfig.WatchedEnabled && IsWatchedChange(e.SaveReason, e.UserData.Played, e.UserData.PlaybackPositionTicks))
         {
-            pushRating = false;
+            var finished = e.SaveReason == UserDataSaveReason.PlaybackFinished;
+            _ = HandleAsync(SyncKind.Watched, e.User, e.Item, e.UserData, savedAt, finished: finished);
         }
 
-        if (!pushWatched && !pushRating)
+        // The thumbs button always writes exactly 10 or 1, whatever the user
+        // means by it: sent as a real rating, that would overwrite (or invent)
+        // one. Any other rating isn't a thumb, nor is clearing one.
+        if (linkedUserConfig.RatingsEnabled && e.SaveReason == UserDataSaveReason.UpdateUserRating)
         {
-            return;
+            _ = HandleAsync(SyncKind.Ratings, e.User, e.Item, e.UserData, savedAt, linkedUserConfig.IgnoreThumbRatings);
         }
+    }
 
-        // Taken now, not in the background task: that may wait out a sync
-        // first, and this save is the moment the playback ended
-        DateTimeOffset? finishedAt = pushWatched && e.SaveReason == UserDataSaveReason.PlaybackFinished ? DateTimeOffset.UtcNow : null;
-        var userCleared = e.SaveReason is UserDataSaveReason.TogglePlayed or UserDataSaveReason.UpdateUserRating;
-        _ = Task.Run(() => HandleAsync(e.User, e.Item, e.UserData, pushWatched, pushRating, finishedAt, userCleared));
+    /// <summary>
+    /// Whether the user marked the item watched or unwatched with this save, or
+    /// played it to the end.
+    /// </summary>
+    /// <param name="reason">Why the user data was saved.</param>
+    /// <param name="played">The item's saved played flag.</param>
+    /// <param name="positionTicks">The item's saved resume position.</param>
+    /// <returns>True for a watch or an unwatch.</returns>
+    internal static bool IsWatchedChange(UserDataSaveReason reason, bool played, long positionTicks)
+    {
+        return reason == UserDataSaveReason.TogglePlayed
+            || (reason == UserDataSaveReason.PlaybackFinished && IsPlayedToCompletion(played, positionTicks));
     }
 
     /// <summary>
@@ -139,75 +124,49 @@ public class LiveSyncService
         return played && positionTicks == 0;
     }
 
-    private async Task HandleAsync(User user, BaseItem item, UserItemData userData, bool pushWatched, bool pushRating, DateTimeOffset? finishedAt, bool userCleared = false)
+    private async Task HandleAsync(SyncKind kind, User user, BaseItem item, UserItemData userData, DateTimeOffset savedAt, bool ignoreThumbs = false, bool finished = false)
     {
-        var userId = user.Id;
-        var handle = _orchestrator.TryLock();
-        if (handle is null)
-        {
-            // A sync (or another live push) holds the lock. Wait for it rather
-            // than drop this push: the pull's own writes never get here (saved
-            // with reason Import, filtered above), so this is a real user
-            // change. The lock is held for the whole block below, not just
-            // checked once, so a pull starting mid-handler can't race it.
-            try
-            {
-                handle = await _orchestrator.WaitLockAsync(LockWaitTimeout).ConfigureAwait(false);
-            }
-            catch (ObjectDisposedException)
-            {
-                return;
-            }
-
-            if (handle is null)
-            {
-                _logger.Debug("MDBList live push for {0} dropped - sync still running", item.Name);
-                return;
-            }
-
-            // The item may have changed again while waiting (e.g. toggled
-            // twice) -- push its current state, not this event's
-            userData = _userDataManager.GetUserData(user, item) ?? userData;
-        }
-
-        using var heldLock = handle;
         try
         {
-            if (finishedAt.HasValue && IsPlayedToCompletion(userData.Played, userData.PlaybackPositionTicks))
+            // The host may reuse its user data object on the next save.
+            var snapshot = LibrarySnapshot.Records(item, userData);
+            var queued = await _edits.EnqueueAsync(user.Id, () =>
             {
-                userData = StampFinishedAt(user, item, userData, finishedAt.Value);
-            }
-
-            var record = BuildRecord(item, userData);
-            if (record is null)
-            {
-                return;
-            }
-
-            var accessToken = await _oauthService.EnsureValidTokenAsync(userId, CancellationToken.None).ConfigureAwait(false);
-            if (string.IsNullOrEmpty(accessToken))
+                var records = finished
+                    ? LibrarySnapshot.Records(item, StampFinishedAt(user, item, userData, savedAt))
+                    : snapshot;
+                return _twoWaySync.QueueAsync(kind, user.Id, records, true, savedAt.UtcDateTime, ignoreThumbs);
+            }).ConfigureAwait(false);
+            if (queued.Count == 0)
             {
                 return;
             }
 
-            if (pushWatched)
+            // Not while a sync runs: that may be sending it already
+            using var handle = await _orchestrator.WaitLockAsync(LockWaitTimeout).ConfigureAwait(false);
+            if (handle is null)
             {
-                await _watchedSync.PushSingleAsync(userId, accessToken, record, userCleared, CancellationToken.None).ConfigureAwait(false);
+                return;
             }
 
-            if (pushRating)
+            var accessToken = await _oauthService.EnsureValidTokenAsync(user.Id, CancellationToken.None).ConfigureAwait(false);
+            if (!string.IsNullOrEmpty(accessToken))
             {
-                await _ratingsSync.PushSingleAsync(userId, accessToken, record, userCleared, CancellationToken.None).ConfigureAwait(false);
+                await _twoWaySync.SendAsync(kind, user.Id, accessToken, queued, CancellationToken.None).ConfigureAwait(false);
             }
         }
         catch (MDBListApiException ex)
         {
-            _logger.Debug("MDBList live push failed: {0}", ex.Message);
+            _logger.Debug("MDBList live push for {0} failed, the next sync sends it: {1}", item.Name, ex.Message);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // The sync state couldn't be read: the next full sync sends this change
+            // The sync state couldn't be read or saved
             _logger.Warn("MDBList live push for {0} failed: {1}", item.Name, ex.Message);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Emby is shutting down
         }
     }
 
@@ -228,11 +187,18 @@ public class LiveSyncService
         // The current data, which can be Emby's cached instance -- and the
         // same object as userData
         var data = _userDataManager.GetUserData(user, item) ?? userData;
-        var startedAt = data.LastPlayedDate;
 
         // Whole seconds, MDBList's precision, so the stored value and the
         // pushed one compare equal on the next full sync
-        data.LastPlayedDate = DateTimeOffset.FromUnixTimeSeconds(finishedAt.ToUnixTimeSeconds());
+        finishedAt = DateTimeOffset.FromUnixTimeSeconds(finishedAt.ToUnixTimeSeconds());
+        if (!IsPlayedToCompletion(data.Played, data.PlaybackPositionTicks))
+        {
+            // Started again already: it was watched all the same
+            return new UserItemData { Key = item.UserDataKey, Played = true, PlayCount = 1, LastPlayedDate = finishedAt };
+        }
+
+        var startedAt = data.LastPlayedDate;
+        data.LastPlayedDate = finishedAt;
 
         // Saved as Import, which this service ignores above, so it doesn't
         // come back here as another push. If Emby can't save it (logged), the
@@ -244,60 +210,5 @@ public class LiveSyncService
         }
 
         return _userDataManager.GetUserData(user, item) ?? data;
-    }
-
-    private static SnapshotItem? BuildRecord(BaseItem item, UserItemData userData)
-    {
-        if (item is Episode episode)
-        {
-            if (episode.Series is null || episode.ParentIndexNumber is null || episode.IndexNumber is null)
-            {
-                return null;
-            }
-
-            var showIds = MediaIdMapper.MapShowIds(episode.Series.ProviderIds);
-            if (showIds.IsEmpty)
-            {
-                return null;
-            }
-
-            var episodeIds = MediaIdMapper.MapShowIds(episode.ProviderIds);
-            return new SnapshotItem
-            {
-                Type = "episode",
-                ItemId = episode.Id,
-                Title = episode.Name,
-                Ids = showIds,
-                EpisodeIds = episodeIds.IsEmpty ? null : episodeIds,
-                Season = episode.ParentIndexNumber,
-                EpisodeNumber = episode.IndexNumber,
-                Played = userData.Played,
-                PlayCount = userData.PlayCount,
-                LastPlayedDate = userData.LastPlayedDate,
-                PlaybackPositionTicks = userData.PlaybackPositionTicks,
-                Rating = userData.Rating,
-                DateCreated = episode.DateCreated,
-            };
-        }
-
-        var ids = MediaIdMapper.MapMovieIds(item.ProviderIds);
-        if (ids.IsEmpty)
-        {
-            return null;
-        }
-
-        return new SnapshotItem
-        {
-            Type = "movie",
-            ItemId = item.Id,
-            Title = item.Name,
-            Ids = ids,
-            Played = userData.Played,
-            PlayCount = userData.PlayCount,
-            LastPlayedDate = userData.LastPlayedDate,
-            PlaybackPositionTicks = userData.PlaybackPositionTicks,
-            Rating = userData.Rating,
-            DateCreated = item.DateCreated,
-        };
     }
 }

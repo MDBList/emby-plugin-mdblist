@@ -1,5 +1,6 @@
 using System;
 using Emby.Plugin.MDBList.Events;
+using MediaBrowser.Model.Entities;
 using Xunit;
 
 namespace Emby.Plugin.MDBList.Tests;
@@ -26,5 +27,16 @@ public class PlayedToCompletionTests
     public void IsPlayedToCompletion_NotPlayed_ReturnsFalse()
     {
         Assert.False(LiveSyncService.IsPlayedToCompletion(played: false, positionTicks: 0));
+    }
+
+    [Theory]
+    [InlineData(UserDataSaveReason.TogglePlayed, false, true)]
+    [InlineData(UserDataSaveReason.PlaybackFinished, true, true)]
+    [InlineData(UserDataSaveReason.PlaybackFinished, false, false)] // stopped partway
+    [InlineData(UserDataSaveReason.PlaybackStart, false, false)]
+    [InlineData(UserDataSaveReason.UpdateUserRating, true, false)]
+    public void IsWatchedChange_TellsTheUsersOwnChanges(UserDataSaveReason reason, bool played, bool expected)
+    {
+        Assert.Equal(expected, LiveSyncService.IsWatchedChange(reason, played, positionTicks: 0));
     }
 }

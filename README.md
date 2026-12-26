@@ -35,14 +35,17 @@ hours isn't recorded again.
 
 An item Emby can't save watched status or a rating for is skipped with an
 error in the log naming the item, and the rest of the sync carries on.
-The next sync tries that item once more, on its own (for watched status,
-the daily one or "Sync now"), unless you've changed it in Emby since --
-that change is sent to MDBList instead. If Emby refuses it again, it stays
-out of sync until it's changed again.
+Later syncs try it again, unless you've changed it in Emby since -- that
+change is sent to MDBList instead.
 
-A change you make in Emby isn't overwritten by what a sync pulls from
-MDBList before it's sent, including one made while a sync is running: it's
-sent to MDBList on the next sync.
+A change you make in Emby is sent right away. If that fails, it's kept, also
+through a restart, and sent on the next sync. When a title changed on both
+sides, the later watch wins, and otherwise the later change.
+
+If MDBList rejects a watched change or rating in a batch, the plugin retries it once. A second rejection is logged and skipped. Rejected collection items are tried again by the daily sync or "Sync now", not after every library scan.
+
+A title added to Emby gets the watched status and rating it has on MDBList,
+which finds it by its IMDb, TMDb or TVDB id.
 
 Deleting a title from Emby leaves its watched status and rating on MDBList;
 only the collection follows what's in the library. Marking it unwatched, or
@@ -51,10 +54,28 @@ clearing its rating, while it's in the library does remove it from MDBList.
 Starting a watched title again and stopping partway leaves it as MDBList
 has it: the rewatch is sent when you finish it.
 
-A full sync (for example after the server was off for over a month)
-unwatches in Emby only titles MDBList's watched list doesn't have. It
-leaves alone titles MDBList couldn't identify when they were sent
-(recorded from 1.1.21 on), and a second library entry of a listed title.
+Several copies of a title in the library (e.g. in two libraries, or a
+replaced file) have the same watched status and rating: watching, rating or
+clearing one does it for all, and a new copy of a title you've watched or
+rated gets them too.
+
+A file with several episodes has one watched status in Emby: watching one of
+them on MDBList marks the file watched, and the others on MDBList with it.
+It stays watched while any of them is watched on MDBList.
+
+Only marking a title unwatched or clearing its rating removes it on MDBList,
+not finding it without them. So one cleared while the plugin is off isn't
+sent: do it again with the plugin on.
+
+After more than 30 days without a sync, titles unwatched or un-rated on
+MDBList meanwhile stay as they are in Emby. Watches and ratings from both
+sides are still synced.
+
+If over 30% of your collection (and more than 15 titles) would be removed at
+once, nothing is: it's more likely that the library wasn't read right.
+
+"Ignore thumbs-up/down as ratings" leaves out ratings of exactly 1 and 10,
+which is what Emby's thumbs save. Other ratings, and clearing one, are sent.
 
 ## Languages
 

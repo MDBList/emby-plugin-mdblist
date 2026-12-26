@@ -146,7 +146,12 @@ public class OAuthService : IDisposable
 
         if (!string.IsNullOrEmpty(token.AccessToken))
         {
-            await SaveTokensAsync(embyUserId, token, cancellationToken).ConfigureAwait(false);
+            // A new link, maybe to another MDBList account: whatever sync state
+            // is still there (a disconnect that couldn't clear it) belongs to
+            // the old one. Before the tokens are saved, so nothing syncs
+            // against it, and if it fails the user stays disconnected.
+            await _stateStore.ResetUserAsync(embyUserId, cancellationToken).ConfigureAwait(false);
+            await SaveTokensAsync(embyUserId, token, cancellationToken, newLink: true).ConfigureAwait(false);
             return new PollResult { Status = "authorized" };
         }
 
@@ -252,8 +257,17 @@ public class OAuthService : IDisposable
         // A reconnect (same or different MDBList account) must not resume
         // against the previous account's cursors/known-items -- wipe this
         // user's sync bookkeeping so the next run is a clean full resync.
-        await _stateStore.ResetUserAsync(embyUserId, cancellationToken).ConfigureAwait(false);
-        _logger.Info("MDBList Sync: cleared sync state for user {0} on disconnect", embyUserId);
+        try
+        {
+            await _stateStore.ResetUserAsync(embyUserId, cancellationToken).ConfigureAwait(false);
+            _logger.Info("MDBList Sync: cleared sync state for user {0} on disconnect", embyUserId);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // E.g. the file is locked. The account is disconnected either way,
+            // and connecting one clears the state first (see PollTokenAsync).
+            _logger.Warn("MDBList Sync: sync state for user {0} not cleared on disconnect, it will be on the next connect: {1}", embyUserId, ex.Message);
+        }
     }
 
     /// <summary>
@@ -308,7 +322,7 @@ public class OAuthService : IDisposable
         return false;
     }
 
-    private async Task SaveTokensAsync(Guid embyUserId, TokenResponse token, CancellationToken cancellationToken)
+    private async Task SaveTokensAsync(Guid embyUserId, TokenResponse token, CancellationToken cancellationToken, bool newLink = false)
     {
         await _configLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -319,6 +333,11 @@ public class OAuthService : IDisposable
             {
                 config = new UserSyncConfig { EmbyUserId = embyUserId };
                 plugin.Configuration.Users.Add(config);
+            }
+
+            if (newLink)
+            {
+                config.LinkId = Guid.NewGuid().ToString("N");
             }
 
             config.AccessToken = token.AccessToken ?? string.Empty;
@@ -354,9 +373,18 @@ public class OAuthService : IDisposable
             ThrowOnErrorResponse = false,
         };
 
-        using var response = await _httpClient.Post(options).ConfigureAwait(false);
-        using var reader = new StreamReader(response.Content);
-        return await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            using var response = await _httpClient.Post(options).ConfigureAwait(false);
+            using var reader = new StreamReader(response.Content);
+            return await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            // Emby's client is closed source: whatever it throws, a timeout too,
+            // is a request that failed
+            throw new HttpRequestException(ex.Message, ex);
+        }
     }
 
     /// <inheritdoc />

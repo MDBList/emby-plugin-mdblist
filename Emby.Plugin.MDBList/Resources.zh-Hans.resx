@@ -145,19 +145,16 @@
     <value>检查 MDBList 是否有新活动，若有变更则拉取观看状态/评分的变化。</value>
   </data>
   <data name="Summary_Watched" xml:space="preserve">
-    <value>观看 推送 +{0}/-{1}{2} 拉取 {3}{4}（{5}）</value>
+    <value>观看 推送 +{0}/-{1} 拉取 {2}（{3}）</value>
   </data>
   <data name="Summary_Ratings" xml:space="preserve">
-    <value>评分 推送 +{0}/-{1}{2} 拉取 {3}（{4}）</value>
+    <value>评分 推送 +{0}/-{1} 拉取 {2}（{3}）</value>
   </data>
   <data name="Summary_Collection" xml:space="preserve">
     <value>合集 推送 +{0}/-{1}{2}</value>
   </data>
   <data name="Summary_PushSkipped" xml:space="preserve">
     <value>（跳过 {0} 项）</value>
-  </data>
-  <data name="Summary_PullSkipped" xml:space="preserve">
-    <value>（跳过取消观看 {0} 项）</value>
   </data>
   <data name="Summary_WatchedSkipped" xml:space="preserve">
     <value>观看同步已跳过</value>
@@ -179,12 +176,6 @@
   </data>
   <data name="Summary_Mode_Incremental" xml:space="preserve">
     <value>增量</value>
-  </data>
-  <data name="Summary_PullOnly_Watched" xml:space="preserve">
-    <value>观看 拉取 {0}{1}（{2}）</value>
-  </data>
-  <data name="Summary_PullOnly_Ratings" xml:space="preserve">
-    <value>评分 拉取 {0}（{1}）</value>
   </data>
   <data name="Summary_ActivityPrefix" xml:space="preserve">
     <value>活动检查：{0}</value>

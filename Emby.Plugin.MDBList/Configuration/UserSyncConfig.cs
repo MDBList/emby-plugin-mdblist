@@ -31,6 +31,12 @@ public class UserSyncConfig
     public long ExpiresAt { get; set; }
 
     /// <summary>
+    /// Gets or sets an id made each time an account is connected, which tells
+    /// sync state of an earlier one. Empty for one connected before 1.1.23.
+    /// </summary>
+    public string LinkId { get; set; } = string.Empty;
+
+    /// <summary>
     /// Gets or sets a value indicating whether Emby's thumbs-up/down
     /// (from the stock web UI's like/dislike button) should be ignored
     /// rather than pushed as a 10 or 1 rating. That button always writes
