@@ -15,8 +15,8 @@ namespace Emby.Plugin.MDBList.Sync;
 
 /// <summary>
 /// Pulls the positions titles were paused at on other devices (opt-in). Apart
-/// from the watched and ratings sync: it only ever sets the position of an
-/// unwatched title, and remembers nothing. Sending them is scrobbling's job.
+/// from the watched and ratings sync: it only ever sets the position and
+/// date of an unwatched title, and remembers nothing. Sending them is scrobbling's job.
 /// </summary>
 public class ResumeSync
 {
@@ -127,13 +127,15 @@ public class ResumeSync
         }
 
         var data = _userDataManager.GetUserData(user, item) ?? new UserItemData { Key = item.UserDataKey };
-        var position = data.PlaybackPositionTicks;
+        var (position, lastPlayed) = (data.PlaybackPositionTicks, data.LastPlayedDate);
         if (data.Played || data.LastPlayedDate?.UtcDateTime >= pausedAt || Math.Abs((100.0 * position / runTime) - progress) <= Tolerance)
         {
             return false;
         }
 
+        // As if paused here: Continue Watching leaves out an episode without a date
         data.PlaybackPositionTicks = (long)(runTime * progress / 100);
+        data.LastPlayedDate = new DateTimeOffset(pausedAt);
         if (UserDataWriter.TrySave(_userDataManager, _logger, user, item, data))
         {
             _logger.Debug("MDBList Sync: resume point of {0} set to {1}%", item.Name, progress);
@@ -141,7 +143,7 @@ public class ResumeSync
         }
 
         // It can be Emby's cached instance, which would show it
-        data.PlaybackPositionTicks = position;
+        (data.PlaybackPositionTicks, data.LastPlayedDate) = (position, lastPlayed);
         return false;
     }
 }

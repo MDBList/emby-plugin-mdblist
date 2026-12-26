@@ -102,7 +102,7 @@ public sealed class ResumeSyncTests : IDisposable
     }
 
     [Fact]
-    public async Task APause_SetsOnlyThePosition()
+    public async Task APause_SetsOnlyThePositionAndDate()
     {
         (_data.LastPlayedDate, _data.PlayCount, _data.Rating) = (PausedAt.AddHours(-1), 2, 8);
 
@@ -110,7 +110,7 @@ public sealed class ResumeSyncTests : IDisposable
 
         Assert.Equal(1, _saved);
         Assert.Equal(RunTime * 4 / 10, _data.PlaybackPositionTicks);
-        Assert.Equal((false, 2, 8d, (DateTimeOffset?)PausedAt.AddHours(-1)), (_data.Played, _data.PlayCount, _data.Rating, _data.LastPlayedDate));
+        Assert.Equal((false, 2, 8d, (DateTimeOffset?)PausedAt), (_data.Played, _data.PlayCount, _data.Rating, _data.LastPlayedDate));
     }
 
     [Theory]
@@ -161,6 +161,7 @@ public sealed class ResumeSyncTests : IDisposable
         _saveFailure = new InvalidOperationException("duplicate key");
         Assert.Equal(0, await PullAsync(MovieRow, MovieRecord()));
         Assert.Equal(0, _data.PlaybackPositionTicks);
+        Assert.Null(_data.LastPlayedDate);
     }
 
     [Fact]
