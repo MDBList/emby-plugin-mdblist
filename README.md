@@ -21,8 +21,8 @@ Early development.
 
 ## Scrobbling
 
-Start, pause, resume, seek and stop are sent to MDBList right away, plus
-the current progress every 15 minutes while playing.
+Start, pause, resume, seek and stop are sent to MDBList right away (a seek
+once you stop skipping), plus the current progress every 15 minutes while playing.
 
 A movie or episode played to the end is marked watched on MDBList at the
 time playback finished, not when it started.
