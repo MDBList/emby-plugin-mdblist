@@ -85,6 +85,10 @@ public class Resources
 
     public static string Opt_Scrobbling_Desc => Get(nameof(Opt_Scrobbling_Desc));
 
+    public static string Opt_ResumePoints_Name => Get(nameof(Opt_ResumePoints_Name));
+
+    public static string Opt_ResumePoints_Desc => Get(nameof(Opt_ResumePoints_Desc));
+
     public static string Opt_IgnoreThumb_Name => Get(nameof(Opt_IgnoreThumb_Name));
 
     public static string Opt_IgnoreThumb_Desc => Get(nameof(Opt_IgnoreThumb_Desc));
@@ -130,6 +134,10 @@ public class Resources
     public static string Summary_Ratings => Get(nameof(Summary_Ratings));
 
     public static string Summary_Collection => Get(nameof(Summary_Collection));
+
+    public static string Summary_ResumePoints => Get(nameof(Summary_ResumePoints));
+
+    public static string Summary_ResumePointsFailed => Get(nameof(Summary_ResumePointsFailed));
 
     public static string Summary_PushSkipped => Get(nameof(Summary_PushSkipped));
 

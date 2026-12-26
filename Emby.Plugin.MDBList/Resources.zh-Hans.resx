@@ -87,6 +87,12 @@
   <data name="Opt_Scrobbling_Desc" xml:space="preserve">
     <value>在你观看时实时向 MDBList 上报播放进度，与上面的观看状态同步相互独立。</value>
   </data>
+  <data name="Opt_ResumePoints_Name" xml:space="preserve">
+    <value>从 MDBList 获取续播位置</value>
+  </data>
+  <data name="Opt_ResumePoints_Desc" xml:space="preserve">
+    <value>让你在此继续观看在其他设备上暂停的内容。默认关闭。每 15 分钟检查一次；已观看的内容不受影响。</value>
+  </data>
   <data name="Opt_IgnoreThumb_Name" xml:space="preserve">
     <value>忽略点赞/点踩作为评分</value>
   </data>
@@ -155,6 +161,12 @@
   </data>
   <data name="Summary_Collection" xml:space="preserve">
     <value>合集 推送 +{0}/-{1}{2}</value>
+  </data>
+  <data name="Summary_ResumePoints" xml:space="preserve">
+    <value>续播位置 {0}</value>
+  </data>
+  <data name="Summary_ResumePointsFailed" xml:space="preserve">
+    <value>续播位置获取失败，请查看日志</value>
   </data>
   <data name="Summary_PushSkipped" xml:space="preserve">
     <value>（跳过 {0} 项）</value>

@@ -87,6 +87,12 @@
   <data name="Opt_Scrobbling_Desc" xml:space="preserve">
     <value>Reports playback progress to MDBList in real time as you watch, independent of watched-status sync above.</value>
   </data>
+  <data name="Opt_ResumePoints_Name" xml:space="preserve">
+    <value>Resume points from MDBList</value>
+  </data>
+  <data name="Opt_ResumePoints_Desc" xml:space="preserve">
+    <value>Lets you continue here what you paused on another device. Off by default. Checked every 15 minutes; watched titles are left alone.</value>
+  </data>
   <data name="Opt_IgnoreThumb_Name" xml:space="preserve">
     <value>Ignore thumbs-up/down as ratings</value>
   </data>
@@ -155,6 +161,12 @@
   </data>
   <data name="Summary_Collection" xml:space="preserve">
     <value>collection push +{0}/-{1}{2}</value>
+  </data>
+  <data name="Summary_ResumePoints" xml:space="preserve">
+    <value>resume points {0}</value>
+  </data>
+  <data name="Summary_ResumePointsFailed" xml:space="preserve">
+    <value>resume points failed, see log</value>
   </data>
   <data name="Summary_PushSkipped" xml:space="preserve">
     <value> ({0} skipped)</value>

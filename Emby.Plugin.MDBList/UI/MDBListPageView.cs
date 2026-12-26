@@ -159,6 +159,7 @@ public class MDBListPageView : PluginPageView
             config.CollectionEnabled = Options.CollectionEnabled;
             config.CollectionMediaInfoEnabled = Options.CollectionMediaInfoEnabled;
             config.ScrobblingEnabled = Options.ScrobblingEnabled;
+            config.ResumePointsEnabled = Options.ResumePointsEnabled;
             config.IgnoreThumbRatings = Options.IgnoreThumbRatings;
             config.SyncAfterLibraryScan = Options.SyncAfterLibraryScan;
             plugin!.SaveConfiguration();
@@ -202,6 +203,7 @@ public class MDBListPageView : PluginPageView
         opts.CollectionEnabled = config?.CollectionEnabled ?? true;
         opts.CollectionMediaInfoEnabled = config?.CollectionMediaInfoEnabled ?? false;
         opts.ScrobblingEnabled = config?.ScrobblingEnabled ?? true;
+        opts.ResumePointsEnabled = config?.ResumePointsEnabled ?? false;
         opts.IgnoreThumbRatings = config?.IgnoreThumbRatings ?? true;
         opts.SyncAfterLibraryScan = config?.SyncAfterLibraryScan ?? true;
 

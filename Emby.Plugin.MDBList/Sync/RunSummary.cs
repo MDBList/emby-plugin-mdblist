@@ -43,6 +43,12 @@ public class RunSummary
     /// wasn't part of this run.
     /// </summary>
     public CategoryRunSummary? Collection { get; set; }
+
+    /// <summary>
+    /// Gets or sets the resume points result, or null if they weren't part of
+    /// this run. No <see cref="CategoryRunSummary.PulledApplied"/> means they failed.
+    /// </summary>
+    public CategoryRunSummary? ResumePoints { get; set; }
 }
 
 /// <summary>

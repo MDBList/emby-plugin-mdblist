@@ -59,7 +59,7 @@ public sealed class DailySyncTests : IDisposable
         var client = new MDBListApiClient(http);
         _store = SyncStateStore.ForFile(Path.Combine(_directory, "sync_state.json"));
         _oauth = new OAuthService(http, client, _store, logs);
-        _orchestrator = new SyncOrchestrator(users, library, userData, tasks, _oauth, client, _store, new TwoWaySync(_store, client, library, userData, logs), null!, logs);
+        _orchestrator = new SyncOrchestrator(users, library, userData, tasks, _oauth, client, _store, new TwoWaySync(_store, client, library, userData, logs), null!, null!, logs);
 
         var plugin = new Plugin(paths, DispatchProxy.Create<IXmlSerializer, LoginRenewalTests.SerializerStub>(), null!, _oauth, null!, _store, logs);
         plugin.SetAttributes(typeof(Plugin).Assembly.Location, _directory, new Version(1, 0));
@@ -127,7 +127,7 @@ public sealed class DailySyncTests : IDisposable
 
     private Task<bool> CheckAsync() => _orchestrator.CheckAllActivityAsync(CancellationToken.None);
 
-    private class CallbackProxy<T> : DispatchProxy
+    internal class CallbackProxy<T> : DispatchProxy
         where T : class
     {
         private Func<MethodInfo, object?[]?, object?>? _handler;

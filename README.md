@@ -38,6 +38,13 @@ error in the log naming the item, and the rest of the sync carries on.
 Later syncs try it again, unless you've changed it in Emby since -- that
 change is sent to MDBList instead.
 
+Resume points from MDBList (off by default) let you continue in Emby what you
+paused on another device. Checked every 15 minutes. Only the position of an
+unwatched title is set, and only when it was paused after it was last played
+in Emby. Left out: anything under 5% in or shorter than 5 minutes, and files
+with several episodes. Clearing a resume point on MDBList doesn't clear it in
+Emby.
+
 A change you make in Emby is sent right away. If that fails, it's kept, also
 through a restart, and sent on the next sync. When a title changed on both
 sides, the later watch wins, and otherwise the later change.

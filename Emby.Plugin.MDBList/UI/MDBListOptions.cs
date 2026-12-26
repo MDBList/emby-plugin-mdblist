@@ -128,6 +128,13 @@ public class MDBListOptions : EditableOptionsBase
     public bool ScrobblingEnabled { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a value indicating whether resume points are pulled from MDBList.
+    /// </summary>
+    [DisplayNameL("Opt_ResumePoints_Name", ResourceType = typeof(Resources))]
+    [DescriptionL("Opt_ResumePoints_Desc", ResourceType = typeof(Resources))]
+    public bool ResumePointsEnabled { get; set; }
+
+    /// <summary>
     /// Gets or sets a value indicating whether Emby's thumbs-up/down should
     /// be ignored rather than pushed as a rating.
     /// </summary>
