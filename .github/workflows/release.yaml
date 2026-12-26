@@ -19,7 +19,10 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: "8.0.x"
+          # 8 for the plugin, 9 for its tests
+          dotnet-version: |
+            8.0.x
+            9.0.x
 
       - name: Determine version from tag
         id: version
@@ -30,6 +33,9 @@ jobs:
 
       - name: Extract Emby reference assemblies
         run: dev/extract-system-dlls.sh
+
+      - name: Run tests
+        run: dotnet test Emby.Plugin.MDBList.sln
 
       - name: Build plugin
         run: |
