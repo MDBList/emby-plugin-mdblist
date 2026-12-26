@@ -45,6 +45,8 @@ public class Resources
 
     public static string Status_NotConnected => Get(nameof(Status_NotConnected));
 
+    public static string Status_LoginExpired => Get(nameof(Status_LoginExpired));
+
     public static string Status_LastRun => Get(nameof(Status_LastRun));
 
     public static string Status_NoSyncRun => Get(nameof(Status_NoSyncRun));

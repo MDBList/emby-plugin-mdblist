@@ -181,8 +181,11 @@ public class MDBListPageView : PluginPageView
         var config = Plugin.Instance?.Configuration.Users.FirstOrDefault(u => u.EmbyUserId == userId);
         var connected = config is not null && !string.IsNullOrEmpty(config.AccessToken);
 
-        opts.ConnectionStatus.StatusText = connected ? T(nameof(Resources.Msg_Connected)) : T(nameof(Resources.Status_NotConnected));
-        opts.ConnectionStatus.Status = connected ? ItemStatus.Succeeded : ItemStatus.Unavailable;
+        var expired = connected && config!.ExpiresAt != 0 && DateTimeOffset.UtcNow.ToUnixTimeSeconds() > config.ExpiresAt;
+
+        opts.ConnectionStatus.StatusText = expired ? T(nameof(Resources.Status_LoginExpired))
+            : connected ? T(nameof(Resources.Msg_Connected)) : T(nameof(Resources.Status_NotConnected));
+        opts.ConnectionStatus.Status = expired ? ItemStatus.Failed : connected ? ItemStatus.Succeeded : ItemStatus.Unavailable;
 
         opts.DeviceCode.IsVisible = false;
         opts.VerifyLink.IsVisible = false;

@@ -24,6 +24,9 @@
   <data name="Status_Connection" xml:space="preserve">
     <value>连接状态</value>
   </data>
+  <data name="Status_LoginExpired" xml:space="preserve">
+    <value>MDBList 登录已过期。如果“立即同步”无法续期，请断开后重新连接。</value>
+  </data>
   <data name="Status_NotConnected" xml:space="preserve">
     <value>未连接。</value>
   </data>

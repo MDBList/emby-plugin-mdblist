@@ -151,7 +151,7 @@ public class OAuthService : IDisposable
             // the old one. Before the tokens are saved, so nothing syncs
             // against it, and if it fails the user stays disconnected.
             await _stateStore.ResetUserAsync(embyUserId, cancellationToken).ConfigureAwait(false);
-            await SaveTokensAsync(embyUserId, token, cancellationToken, newLink: true).ConfigureAwait(false);
+            await SaveTokensAsync(embyUserId, token, cancellationToken).ConfigureAwait(false);
             return new PollResult { Status = "authorized" };
         }
 
@@ -190,11 +190,10 @@ public class OAuthService : IDisposable
                 config = FindUserConfig(embyUserId);
                 if (config is not null && IsNearExpiry(config))
                 {
-                    var refreshed = await TryRefreshAsync(embyUserId, config.RefreshToken, cancellationToken).ConfigureAwait(false);
-                    if (refreshed)
-                    {
-                        config = FindUserConfig(embyUserId);
-                    }
+                    await RefreshAsync(embyUserId, config.RefreshToken, cancellationToken).ConfigureAwait(false);
+
+                    // The user may have disconnected, or linked another account, meanwhile
+                    config = FindUserConfig(embyUserId);
                 }
             }
             finally
@@ -288,11 +287,11 @@ public class OAuthService : IDisposable
         return activities.ServerTime ?? string.Empty;
     }
 
-    private async Task<bool> TryRefreshAsync(Guid embyUserId, string refreshToken, CancellationToken cancellationToken)
+    private async Task RefreshAsync(Guid embyUserId, string refreshToken, CancellationToken cancellationToken)
     {
         if (string.IsNullOrEmpty(refreshToken))
         {
-            return false;
+            return;
         }
 
         using var content = new FormUrlEncodedContent(new Dictionary<string, string>
@@ -310,32 +309,41 @@ public class OAuthService : IDisposable
             if (token is not null && !string.IsNullOrEmpty(token.AccessToken))
             {
                 token.RefreshToken ??= refreshToken;
-                await SaveTokensAsync(embyUserId, token, cancellationToken).ConfigureAwait(false);
-                return true;
+                await SaveTokensAsync(embyUserId, token, cancellationToken, renews: refreshToken).ConfigureAwait(false);
+            }
+            else
+            {
+                // Kept, as changes not sent yet are for this account
+                _logger.Error("MDBList didn't renew the login of user {0} ({1}). If this goes on, disconnect and connect again", embyUserId, token?.Error);
             }
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException)
         {
             _logger.ErrorException("MDBList token refresh failed", ex);
         }
-
-        return false;
     }
 
-    private async Task SaveTokensAsync(Guid embyUserId, TokenResponse token, CancellationToken cancellationToken, bool newLink = false)
+    // Renewed ones only while the account they're for is still the linked one:
+    // the user can disconnect while they're asked for
+    private async Task SaveTokensAsync(Guid embyUserId, TokenResponse token, CancellationToken cancellationToken, string? renews = null)
     {
         await _configLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var plugin = Plugin.Instance ?? throw new InvalidOperationException("Plugin not initialized");
             var config = plugin.Configuration.Users.FirstOrDefault(u => u.EmbyUserId == embyUserId);
+            if (renews is not null && config?.RefreshToken != renews)
+            {
+                return;
+            }
+
             if (config is null)
             {
                 config = new UserSyncConfig { EmbyUserId = embyUserId };
                 plugin.Configuration.Users.Add(config);
             }
 
-            if (newLink)
+            if (renews is null)
             {
                 config.LinkId = Guid.NewGuid().ToString("N");
             }
