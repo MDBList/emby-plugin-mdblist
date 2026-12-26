@@ -346,8 +346,8 @@ public class MDBListPageView : PluginPageView
         try
         {
             // allowRemovals: true -- explicit user intent, foreground, user
-            // is watching -- same trust level as the 24h timer.
-            outcome = await _orchestrator.RunAsync(userId, allowRemovals: true, CancellationToken.None).ConfigureAwait(false);
+            // is watching -- same trust level as the daily full sync.
+            outcome = await _orchestrator.RunAsync(userId, allowRemovals: true, TimeSpan.Zero, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

@@ -21,6 +21,7 @@ namespace Emby.Plugin.MDBList.Tests;
 /// A login is renewed when it's about to expire, but never brings back a
 /// disconnected account.
 /// </summary>
+[Collection("Plugin")]
 public sealed class LoginRenewalTests : IDisposable
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "mdblist-login-" + Guid.NewGuid().ToString("N"));

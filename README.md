@@ -44,6 +44,12 @@ sides, the later watch wins, and otherwise the later change.
 
 If MDBList rejects a watched change or rating in a batch, the plugin retries it once. A second rejection is logged and skipped. Rejected collection items are tried again by the daily sync or "Sync now", not after every library scan.
 
+MDBList is checked for changes every 15 minutes. Once 24 hours have passed
+since the last complete full sync, that check does one, also after a server
+restart. Titles deleted from Emby are removed from the collection only by that
+one or "Sync now". The "MDBList Sync" scheduled task has no schedule of its
+own: it's there to start one by hand.
+
 A title added to Emby gets the watched status and rating it has on MDBList,
 which finds it by its IMDb, TMDb or TVDB id.
 

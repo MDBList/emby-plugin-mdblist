@@ -139,13 +139,13 @@
     <value>MDBList 同步</value>
   </data>
   <data name="Task_Sync_Desc" xml:space="preserve">
-    <value>对观看状态、评分和合集与 MDBList 进行完整的双向对账。</value>
+    <value>对观看状态、评分和合集与 MDBList 进行完整的双向对账。每天随活动检查自动运行一次。</value>
   </data>
   <data name="Task_Activity_Name" xml:space="preserve">
     <value>MDBList 活动检查</value>
   </data>
   <data name="Task_Activity_Desc" xml:space="preserve">
-    <value>检查 MDBList 是否有新活动，若有变更则拉取观看状态/评分的变化。</value>
+    <value>检查 MDBList 是否有新活动，若有变更则拉取观看状态/评分的变化。每天执行一次完整同步。</value>
   </data>
   <data name="Summary_Watched" xml:space="preserve">
     <value>观看 推送 +{0}/-{1} 拉取 {2}（{3}）</value>

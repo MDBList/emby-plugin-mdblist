@@ -41,22 +41,17 @@ public class MDBListSyncTask : IScheduledTask
     /// <inheritdoc />
     public IEnumerable<TaskTriggerInfo> GetDefaultTriggers()
     {
-        return
-        [
-            new TaskTriggerInfo
-            {
-                Type = TaskTriggerInfo.TriggerInterval,
-                IntervalTicks = TimeSpan.FromHours(24).Ticks,
-            },
-        ];
+        // None: the activity check does it once a day. This is to start it by
+        // hand, or for a schedule of your own.
+        return [];
     }
 
     /// <inheritdoc />
     public async Task Execute(CancellationToken cancellationToken, IProgress<double> progress)
     {
-        // allowRemovals: true -- the deliberate 24h reconciliation backstop,
-        // trusted to actually remove things from MDBList (still subject to
-        // SyncPayloadBuilder's magnitude circuit-breaker).
+        // allowRemovals: true -- a deliberate full sync, trusted to actually
+        // remove things from MDBList (still subject to SyncPayloadBuilder's
+        // magnitude circuit-breaker).
         var outcome = await _orchestrator.RunAllLinkedUsersAsync(allowRemovals: true, cancellationToken).ConfigureAwait(false);
         progress.Report(100);
 

@@ -139,13 +139,13 @@
     <value>MDBList Sync</value>
   </data>
   <data name="Task_Sync_Desc" xml:space="preserve">
-    <value>Full push-and-pull reconciliation of watched status, ratings, and collection with MDBList.</value>
+    <value>Full push-and-pull reconciliation of watched status, ratings, and collection with MDBList. Runs by itself once a day, with the activity check.</value>
   </data>
   <data name="Task_Activity_Name" xml:space="preserve">
     <value>MDBList Activity Check</value>
   </data>
   <data name="Task_Activity_Desc" xml:space="preserve">
-    <value>Checks MDBList for new activity and pulls watched-status/ratings changes if anything changed.</value>
+    <value>Checks MDBList for new activity and pulls watched-status/ratings changes if anything changed. Once a day it does a full sync.</value>
   </data>
   <data name="Summary_Watched" xml:space="preserve">
     <value>watched push +{0}/-{1} pull {2} ({3})</value>

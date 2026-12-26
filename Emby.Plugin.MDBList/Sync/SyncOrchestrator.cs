@@ -33,6 +33,8 @@ public sealed class SyncOrchestrator : IDisposable
     private static readonly string[] WatchedActivityKeys = ["watched_at", "season_watched_at", "episode_watched_at"];
     private static readonly string[] RatingActivityKeys = ["rated_at"];
 
+    private static readonly TimeSpan FullSyncInterval = TimeSpan.FromHours(24);
+
     // How long the scheduled full sync waits for another run to finish.
     private static readonly TimeSpan ScheduledRunLockWait = TimeSpan.FromMinutes(30);
 
@@ -122,7 +124,7 @@ public sealed class SyncOrchestrator : IDisposable
     /// Full run for one linked user: rebuilds the library snapshot
     /// unconditionally and does push-then-pull for every enabled category.
     /// Safe to call from multiple trigger points; overlapping calls (for
-    /// this user or any other) are skipped rather than queued.
+    /// this user or any other) wait or are skipped, see <paramref name="wait"/>.
     /// </summary>
     /// <param name="userId">The linked Emby user to sync.</param>
     /// <param name="allowRemovals">
@@ -133,11 +135,12 @@ public sealed class SyncOrchestrator : IDisposable
     /// false. See <see cref="SyncPayloadBuilder.DiffAndReconcileAsync"/> and
     /// removal_safety_pattern.md.
     /// </param>
+    /// <param name="wait">How long to wait for a sync already in progress; zero to skip this one then.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>How the run ended.</returns>
-    public async Task<SyncRunOutcome> RunAsync(Guid userId, bool allowRemovals, CancellationToken cancellationToken)
+    public async Task<SyncRunOutcome> RunAsync(Guid userId, bool allowRemovals, TimeSpan wait, CancellationToken cancellationToken)
     {
-        using var handle = TryLock();
+        using var handle = await WaitLockAsync(wait).ConfigureAwait(false);
         if (handle is null)
         {
             _logger.Debug("MDBList Sync: run already in progress, skipping");
@@ -148,6 +151,12 @@ public sealed class SyncOrchestrator : IDisposable
         if (linked is null)
         {
             return SyncRunOutcome.Skipped;
+        }
+
+        if (allowRemovals)
+        {
+            // "Sync now"
+            MDBListApiClient.ForgetLimits();
         }
 
         return await RunForUserAsync(linked.Value.User, linked.Value.Config, allowRemovals, cancellationToken).ConfigureAwait(false);
@@ -246,7 +255,7 @@ public sealed class SyncOrchestrator : IDisposable
             // successfully return an incomplete result -- downgrade to
             // read+add-only for this run rather than let a transient
             // mount/scan hiccup be read as a real mass removal.
-            var scanRunning = _taskManager.ScheduledTasks.Any(t => t.ScheduledTask.Key == LibraryScanTaskKey && t.State == TaskState.Running);
+            var scanRunning = IsLibraryScanRunning();
             var effectiveAllowRemovals = allowRemovals && !scanRunning;
             if (allowRemovals && scanRunning)
             {
@@ -282,6 +291,10 @@ public sealed class SyncOrchestrator : IDisposable
             };
             _logger.Info("MDBList Sync: run complete - {0}", RunSummaryText.Format(summary, CultureInfo.InvariantCulture));
             await _stateStore.SetLastRunAsync(user.Id, summary, cancellationToken).ConfigureAwait(false);
+            if (effectiveAllowRemovals)
+            {
+                await _stateStore.SetFullSyncAtAsync(user.Id, DateTime.UtcNow, cancellationToken).ConfigureAwait(false);
+            }
 
             return SyncRunOutcome.Completed;
         }
@@ -291,6 +304,23 @@ public sealed class SyncOrchestrator : IDisposable
             await _stateStore.SetLastRunAsync(user.Id, new RunSummary { FailedMessage = ex.Message }, cancellationToken).ConfigureAwait(false);
             return SyncRunOutcome.Failed;
         }
+    }
+
+    private bool IsLibraryScanRunning()
+    {
+        return _taskManager.ScheduledTasks.Any(t => t.ScheduledTask.Key == LibraryScanTaskKey && t.State == TaskState.Running);
+    }
+
+    /// <summary>
+    /// Whether the daily full sync has to be done: by when the last one
+    /// finished, as a timer would start over with each server restart.
+    /// </summary>
+    /// <param name="last">When the last one finished.</param>
+    /// <param name="now">The current time.</param>
+    /// <returns>True if it's due.</returns>
+    internal static bool IsFullSyncDue(DateTime? last, DateTime now)
+    {
+        return last is null || (now - last.Value).Duration() >= FullSyncInterval;
     }
 
     /// <summary>
@@ -315,7 +345,7 @@ public sealed class SyncOrchestrator : IDisposable
     /// Cheap poll for one linked user: checks /sync/last_activities (a
     /// single lightweight GET) and only pays for a library snapshot
     /// rebuild + pull when a relevant bucket actually advanced since the
-    /// last check.
+    /// last check. Once a day it's a full sync instead.
     /// </summary>
     /// <param name="userId">The linked Emby user to check.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
@@ -397,6 +427,15 @@ public sealed class SyncOrchestrator : IDisposable
             return false;
         }
 
+        // The daily full sync: a safety net for what these checks miss, and
+        // what removes deleted titles from the collection. One that fails, or
+        // can't start now, is tried again by the next check.
+        if (IsFullSyncDue(await _stateStore.GetFullSyncAtAsync(user.Id, cancellationToken).ConfigureAwait(false), DateTime.UtcNow)
+            && !MDBListApiClient.IsLimited(accessToken) && !IsLibraryScanRunning())
+        {
+            return await RunForUserAsync(user, config, allowRemovals: true, cancellationToken).ConfigureAwait(false) == SyncRunOutcome.Completed;
+        }
+
         var seen = await _stateStore.GetLastActivitiesSeenAsync(user.Id, cancellationToken).ConfigureAwait(false);
         var current = ToDictionary(activities);
 
@@ -419,6 +458,12 @@ public sealed class SyncOrchestrator : IDisposable
             // marked "seen" -- see the matching comment further down.
             await _stateStore.SetLastActivitiesSeenAsync(user.Id, current, cancellationToken).ConfigureAwait(false);
             _logger.Debug("MDBList Sync: activity check found nothing new");
+            return false;
+        }
+
+        if (MDBListApiClient.IsLimited(accessToken))
+        {
+            _logger.Debug("MDBList Sync: daily limit reached, a later check does this");
             return false;
         }
 

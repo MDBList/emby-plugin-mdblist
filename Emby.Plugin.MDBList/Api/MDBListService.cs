@@ -91,8 +91,8 @@ public class MDBListService : IService
     public object Post(TriggerSync request)
     {
         // allowRemovals: true -- explicit user intent, foreground, user is
-        // watching -- same trust level as the 24h timer.
-        _orchestrator.RunAsync(request.UserId, allowRemovals: true, CancellationToken.None).GetAwaiter().GetResult();
+        // watching -- same trust level as the daily full sync.
+        _orchestrator.RunAsync(request.UserId, allowRemovals: true, TimeSpan.Zero, CancellationToken.None).GetAwaiter().GetResult();
         return BuildStatus(request.UserId);
     }
 
